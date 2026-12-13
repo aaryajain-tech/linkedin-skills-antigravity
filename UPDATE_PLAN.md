@@ -1,0 +1,119 @@
+# Update Plan — LinkedIn AI Content & Approval Automation Toolkit
+
+This document tracks every phase, user decision, architectural rule, created/modified file, and feature status for the `linkedin-skills` repository on branch `feat/antigravity-linkedin-agent`.
+
+---
+
+## Core User Decisions & Non-Negotiable Constraints
+
+1. **Draft-Only Skills Preserved (Phase 1):**
+   - `skills/` and `lib/` contain zero scraping, zero Apify/Publora/Pixfaro/detector APIs, pure Python standard library (`requirements.txt`), 10 Antigravity skills, mandatory `linkedin-humanizer` passes, and the 9-point Authenticity & Quality Audit.
+   - Retained `linkedin-hook-extractor` and `linkedin-reply-handler` using manual-paste-only input.
+   - AI skills never invent experiences/metrics and never approve, schedule, or publish their own content.
+2. **Backend Cryptography & Key Isolation (User Decision #1):**
+   - Use `cryptography` (AES-256-GCM via `TokenCipher`) inside a dedicated Python `3.14.7` virtual environment (`.venv/`).
+   - Keep `TOKEN_ENCRYPTION_KEY`, `LINKEDIN_CLIENT_SECRET`, and `DASHBOARD_SECRET_KEY` outside SQLite, outside source code, and outside Git.
+3. **HTTPS Callback & Environments (User Decision #2):**
+   - Support local development (via a trusted HTTPS tunnel or staging domain) and production HTTPS.
+   - Reject `http://` and loopback hosts (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0`) because LinkedIn cannot be assumed to accept self-signed localhost certificates.
+4. **Database Architecture (User Decision #3):**
+   - SQLite stored locally at `data/linkedin_agent.db` (gitignored) with `PRAGMA foreign_keys = ON`, WAL mode, and `BEGIN IMMEDIATE` write transactions.
+   - Keep schema and `Database` interface clean and extensible for future PostgreSQL migration.
+5. **Approval, Identity & Personal-Profile Boundaries:**
+   - Lifecycle: `GENERATED -> HUMANIZED -> QUALITY_CHECKED -> PENDING_APPROVAL -> APPROVED -> QUEUED -> PUBLISHED` (plus `REJECTED`, `EDITED`, `FAILED`, `CANCELLED`).
+   - Personal LinkedIn profiles only (`urn:li:person:*`); company/organization scopes and publishing are explicitly disallowed.
+   - Any edit invalidates prior active approvals and cancels queued items.
+   - SHA-256 content hash is verified immediately before publishing; ambiguous API timeouts halt blind retries (`AMBIGUOUS_TIMEOUT`) to prevent duplicate posts.
+   - Strict AI-to-backend credential isolation: AI skills, dashboard HTML/JS, logs, and errors never see LinkedIn credentials or OAuth tokens.
+   - Never initiate real LinkedIn authorization or publishing actions during automated tests without explicit user instruction.
+   - Do not treat a caller-supplied actor string as proof of human authorization; publication gates on verified DB approval records and SHA-256 hashes, while Stage 5 will establish trusted server-side authenticated sessions and derive actors from those sessions.
+
+---
+
+## Stage Progress Overview
+
+| Phase / Stage | Status | Summary |
+|---|---|---|
+| Phase 1 | Completed | Draft-only AI content toolkit, 10 Antigravity skills, mandatory Humanizer + 9-point Audit, stdlib `lib/`, Git branch `feat/antigravity-linkedin-agent`, `Aarya's Updates.md` |
+| Phase 2 — Stage 1 | Approved & Complete | Isolated `.venv`, config validator, AES-256-GCM cipher, SQLite 7-table schema, lifecycle/approval/hash/duplicate-prevention service, Stage 1 offline tests |
+| Phase 2 — Stage 2 | Approved & Complete | Official LinkedIn OAuth 2.0 client, signed single-use CSRF state, `/v2/userinfo` identity verification, `introspectToken` scope verification, encrypted token lifecycle/refresh/disconnect, `UPDATE_PLAN.md`, mocked Stage 2 tests |
+| Phase 2 — Stage 3 | Complete (Pending Review) | Official LinkedIn Posts API (`POST /rest/posts`) client for personal profile text posts, configurable `LinkedIn-Version`, `urn:li:person:` validation, DB approval/hash gating, `x-restli-id` persistence, media-extensible payload structure, mocked Stage 3 tests |
+| Phase 2 — Stage 4 | Pending Approval | Publishing queue worker & APScheduler/cron backend in `Asia/Kolkata`, retry/rate-limit handling, hash re-verification, `AMBIGUOUS_TIMEOUT` recovery |
+| Phase 2 — Stage 5 | Pending Approval | Authenticated Flask approval dashboard (draft diff, approve/reject/edit/cancel, IST scheduler UI, connection status, CSRF protection, `/healthz`) |
+| Phase 2 — Stage 6 | Pending Approval | Full setup guide, security documentation, end-to-end mocked Phase 2 integration test report |
+
+---
+
+## Detailed Stage Breakdown
+
+### Phase 1 — Draft-Only Antigravity LinkedIn Content Toolkit (Completed)
+- **What it means:** Rebuilt the repository from a scraping/auto-publishing bundle into a pure draft-only AI toolkit driven strictly by user-supplied text and local author memory (`./linkedin-memory/`).
+- **Key Features:**
+  - Removed Apify, Publora, Pixfaro, external AI detector APIs, and legacy Claude/Codex marketplace files.
+  - Preserved and rewrote all 10 skills (`linkedin-content-planner`, `linkedin-post-writer`, `linkedin-profile-optimizer`, `linkedin-employee-advocacy`, `linkedin-repurposer`, `linkedin-comment-drafter`, `linkedin-reply-handler`, `linkedin-hook-extractor`, `linkedin-interviewer`, `linkedin-humanizer`).
+  - Enforced Unified 7-Step Content Workflow + mandatory humanization + 9-point Authenticity & Quality Audit + clean-context rubric judge (`lib/` stdlib helpers).
+- **Files Updated:** `skills/*/SKILL.md`, `references/*.md`, `lib/*.py`, `scripts/*.py`, `tests/*.py`, `.agents/skills.json`, `requirements.txt`, `AGENTS.md`, `Aarya's Updates.md`.
+- **Verification:** `python3 scripts/selftest.py` (10 loadable skills, 107 offline tests passing, clean markdown/secret checks).
+
+---
+
+### Phase 2, Stage 1 — Environment, Config, Encryption, Schema & Lifecycle Foundation (Completed & Approved)
+- **What it means:** Established the isolated backend package `app/`, encrypted secret boundaries, relational database schema, and fail-closed approval state machine without disturbing Phase 1.
+- **Files Created / Updated:**
+  - `requirements-backend.txt`: Backend dependencies (`cryptography`, `Flask`, `requests`, `python-dotenv`, `tzdata`) installed in Python `3.14.7` `.venv/`.
+  - `.env.backend.example`: Non-secret environment template (`APP_ENV`, `APP_TIMEZONE=Asia/Kolkata`, `SQLITE_DB_PATH`, LinkedIn OAuth vars, `TOKEN_ENCRYPTION_KEY`, dashboard auth settings).
+  - `.gitignore`: Ignores `.env`, `.env.*` (exempting `!.env.backend.example`), `data/`, `*.db`, `*.sqlite*`, `*.key`, `*.pem`.
+  - `scripts/check_no_secrets.py`: Permits `.env.backend.example` templates while keeping real `.env*` files blocked.
+  - `app/__init__.py`: Backend package declaration.
+  - `app/config.py`: `BackendConfig` & `load_config` — enforces `https://` non-loopback redirect URIs, validates `Asia/Kolkata`, and exposes `redacted_summary()` without secrets.
+  - `app/crypto.py`: `TokenCipher` — AES-256-GCM authenticated encryption with 12-byte random nonces and AAD context binding.
+  - `app/db.py`: `Database` & `SCHEMA_SQL` — 7 tables (`drafts`, `content_versions`, `approvals`, `publish_queue`, `publish_attempts`, `oauth_connections`, `audit_log`), 5 indexes, FK enforcement, WAL mode, `BEGIN IMMEDIATE` transactions, and `sanitize_details()` audit redaction.
+  - `app/lifecycle.py`: `PostLifecycleService` — enforces `GENERATED -> HUMANIZED -> QUALITY_CHECKED -> PENDING_APPROVAL -> APPROVED -> QUEUED -> PUBLISHED`, blocks AI actors from approving/rejecting/queueing/cancelling, invalidates prior approvals & queued jobs on edit, verifies SHA-256 hash immediately before publishing, and halts auto-retries on `AMBIGUOUS_TIMEOUT`.
+  - `tests_backend/test_stage1_backend.py`: 17 offline unit tests.
+- **Verification:** 17/17 backend tests pass; 107/107 Phase 1 tests pass; SQLite initialized at `data/linkedin_agent.db`.
+
+---
+
+### Phase 2, Stage 2 — LinkedIn OAuth 2.0, Member Verification & Encrypted Token Manager (Approved & Complete)
+- **What it means:** Connects a single personal LinkedIn account securely using LinkedIn's official 3-legged OAuth 2.0 flow, verifies member identity and granted scopes without assuming permissions, encrypts tokens at rest, handles expiry/refresh safely, and provides full local disconnect/wipe.
+- **Files Created / Updated:**
+  - `app/oauth.py`:
+    - `StateTokenManager`: Issues HMAC-SHA256 signed, TTL-bounded state parameters (`v1.<payload>.<sig>`) and enforces atomic single-use replay prevention backed by `audit_log` without exposing secrets.
+    - `LinkedInOAuthClient`:
+      - `build_authorization_url()`: Enforces HTTPS non-loopback `redirect_uri`, rejects organization/company scopes, emits LinkedIn authorization URL (`https://www.linkedin.com/oauth/v2/authorization`) and signed `state`.
+      - `complete_authorization_callback()`: Validates callback redirect URI and single-use `state` *before* touching `code`, safely handles denied callbacks (`error`), exchanges `code` (`https://www.linkedin.com/oauth/v2/accessToken`), inspects token status & scopes (`https://www.linkedin.com/oauth/v2/introspectToken`), and verifies personal identity via `https://api.linkedin.com/v2/userinfo` (`sub` -> `urn:li:person:{sub}`).
+      - Rejects missing `sub`, organization URNs (`urn:li:organization:*`), and organization scopes (`w_organization_social`, `rw_organization_admin`, etc.).
+      - Never assumes `w_member_social` was granted: records actual granted scopes and sets `permissions_verified=True` only when `w_member_social` is explicitly present.
+      - `refresh_access_token()`: Submits `grant_type=refresh_token` only when LinkedIn actually granted a refresh token.
+  - `app/token_manager.py`:
+    - `TokenManager`:
+      - `store_connection()`: Encrypts access token (`linkedin:access_token` AAD) and optional refresh token (`linkedin:refresh_token` AAD) via `TokenCipher` before SQLite upsert; records `permissions_verified` and `granted_scopes`.
+      - `get_connection_status()`: Returns safe UI metadata (profile name, `member_urn`, `granted_scopes`, `permissions_verified`, expiry timestamps, status) without querying or decrypting tokens.
+      - `get_publish_access_token()`: Strictly backend-only (rejects AI actors via `TokenAccessDeniedError`), enforces `CONNECTED` status, `urn:li:person:*` ownership, and verified `w_member_social` permission; handles token expiry (requires reauthorization when no refresh token exists or refresh fails; refreshes + re-encrypts rotated tokens only when supported).
+      - `disconnect()`: Invalidates local connection (`DISCONNECTED`), wipes `encrypted_access_token`, `encrypted_refresh_token`, expiry timestamps, scopes, and `permissions_verified`, and logs `oauth.disconnected` audit event.
+  - `app/__init__.py`: Exported `oauth` and `token_manager`.
+  - `tests_backend/test_stage2_oauth.py`: Comprehensive mocked offline test suite covering authorization URL generation, full callback + encrypted DB verification, OAuth state mismatch/tamper/expiry/replay, malformed/denied callbacks, missing `w_member_social` permissions, organization scope/URN rejection, `/v2/userinfo` identity verification failure, inactive token introspection, token expiry without refresh token, successful refresh & failed refresh -> `EXPIRED`, AI actor access denial, credential non-leakage in status/repr/errors/audit logs, and secure disconnect wipe.
+  - `UPDATE_PLAN.md`: Added this comprehensive stage tracker.
+
+---
+
+### Phase 2, Stage 3 — Official LinkedIn Personal-Profile Posts API Client (Implemented; Pending Review)
+- **What it means:** Implements a stateless, non-retrying LinkedIn REST Posts API client (`POST https://api.linkedin.com/rest/posts`) and a DB-gated publication bridge that strictly publishes only owner-approved, hash-verified personal-profile text posts.
+- **Files Created / Updated:**
+  - `app/publisher.py`:
+    - `LinkedInPostsClient`: Sends `POST https://api.linkedin.com/rest/posts` with `Authorization`, configurable `LinkedIn-Version`, `X-Restli-Protocol-Version: 2.0.0`, and `Content-Type: application/json`; validates `urn:li:person:*` URNs (rejecting organization URNs), post length (`<= 3000`), and visibility (`PUBLIC` / `CONNECTIONS`); keeps `PostMediaSpec` hook extensible for future official media/document APIs; parses `x-restli-id`; classifies `401/403`, `429` (`Retry-After`), `4xx`, `5xx`, malformed responses, and `Timeout` cleanly without retries or secret exposure.
+    - `PersonalPublishService`: Verifies active OAuth connection + `w_member_social`, enforces DB `approvals` record + non-AI `decided_by` + SHA-256 hash match via `PostLifecycleService.claim_for_publish()`, executes a single publish request, and persists `linkedin_post_urn` via `record_publish_success()`. Leaves retry/backoff scheduling and `AMBIGUOUS_TIMEOUT` recovery to Stage 4.
+  - `app/__init__.py`: Exported `publisher`.
+  - `tests_backend/test_stage3_publisher.py`: Mocked HTTP tests for success, configurable API version, invalid/organization URNs, missing permissions, expired tokens, invalid payloads/media guard, unapproved/tampered-hash blocking, `4xx`/`429`/`5xx`, malformed responses, timeouts, and secret redaction.
+  - `UPDATE_PLAN.md`: Updated Stage 2 status, security constraint #5, and Stage 3 record.
+
+---
+
+### Upcoming Stages (Not Started — Awaiting Sequential Approval)
+
+- **Stage 4 — Backend Publishing Scheduler:**
+  - `app/scheduler.py` polling `publish_queue` using `Asia/Kolkata` schedule -> UTC execution, rate-limit backoff (`429` / `5xx`), expired token transitions, duplicate-publish locks, and audit trails.
+- **Stage 5 — Authenticated Approval Dashboard:**
+  - `app/dashboard/` (Flask blueprints + Jinja templates + CSRF tokens + owner login): view drafts, compare versions side-by-side, inline edit (invalidating prior approvals), approve/reject, schedule in `Asia/Kolkata`, cancel queued jobs, view publish history & sanitized API errors, connect/disconnect personal LinkedIn account, and `/healthz`.
+- **Stage 6 — Documentation, Security Audit & End-to-End Integration Testing:**
+  - Setup guide, environment/tunnel walkthrough, security threat model & isolation verification, full mocked E2E lifecycle tests, and final Phase 2 report.

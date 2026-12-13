@@ -1,11 +1,22 @@
 .env
-.env.local
+.env.*
+!.env.backend.example
 __pycache__/
 *.pyc
 .venv/
 venv/
 .DS_Store
 *.egg-info/
+
+# Phase 2 local database, encrypted secrets, and key files
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.key
+*.pem
 
 # local marketing assets — not meant for the public repo
 marketing/

@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 FORBIDDEN_NAMES = re.compile(r"(^|/)\.env(\.[^/]*)?$")
-TEMPLATE_NAMES = re.compile(r"(^|/)\.env\.(example|sample|template)$")
+TEMPLATE_NAMES = re.compile(r"(^|/)\.env(?:\.[^/.]+)?\.(example|sample|template)$")
 
 SECRET_PATTERNS = [
     ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}")),
