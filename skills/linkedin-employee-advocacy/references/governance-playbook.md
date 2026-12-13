@@ -25,7 +25,7 @@ Review the risk surface. Never review the voice surface. If you correct someone'
 
 ## The 3-tier review queue
 
-### Tier A — No review (auto-publish)
+### Tier A — Lightweight self-publish (manual, no pre-approval)
 
 - Comments on third-party posts
 - Reposts with a 1-2 sentence personal angle
@@ -61,7 +61,7 @@ Review the risk surface. Never review the voice surface. If you correct someone'
 
 | Tier | SLA target | What "miss" means |
 |---|---|---|
-| A | 0 minutes (auto) | n/a |
+| A | 0 minutes (self-serve) | n/a |
 | B | 24 business hours | Author can publish if no response by hour 24 (silent-approval rule) |
 | C | 48 business hours | Author must wait for explicit go/no-go |
 
@@ -104,7 +104,7 @@ Reviewer who scores Warning on any line gets coached or rotated.
 
 ## Rolling 30-day audit
 
-Once a month, sample 10% of Tier-A (auto-publish) posts and verify they were genuinely Tier A. Look for:
+Once a month, sample 10% of Tier-A (lightweight self-publish) posts and verify they were genuinely Tier A. Look for:
 
 - Customer names that should have been Tier B
 - Specific numbers that should have been Tier B
@@ -114,7 +114,7 @@ If audit reveals more than 2 misclassifications per 100 sampled, tighten the Tie
 
 ## Bypass for incidents
 
-In an active PR / outage incident, all Tier-A auto-publish is suspended for 5-7 days for the affected team. Communications routes through the designated incident-comms voice only. Resume Tier A once the incident-comms team gives the all-clear.
+In an active PR / outage incident, all Tier-A self-publishing is suspended for 5-7 days for the affected team. Communications routes through the designated incident-comms voice only. Resume Tier A once the incident-comms team gives the all-clear.
 
 ## Tooling expectations (not requirements)
 

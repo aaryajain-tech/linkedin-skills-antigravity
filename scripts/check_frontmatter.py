@@ -1,22 +1,11 @@
 #!/usr/bin/env python3
 """Parse every SKILL.md frontmatter with a strict YAML loader.
 
-Counting directories does not tell you a skill loads. In v1.0.26 an
-unescaped apostrophe inside a single-quoted `description` terminated the
-scalar early, the frontmatter failed to parse, and the loader skipped the
-directory in silence: users got 10 of 11 skills with no error anywhere,
-while sibling skills kept pointing at the one that had vanished.
-
-Long prose descriptions outgrow whichever quoting style they were written
-in, so this checks what a strict loader sees rather than trusting the
-style. Reported by @FSLATT1 (linkedin-skills#21).
-
 Usage: python3 scripts/check_frontmatter.py
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -30,6 +19,7 @@ except ImportError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parents[1]
 FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 REQUIRED = ("name", "description")
+EXPECTED_SKILL_COUNT = 10
 
 
 def documents() -> list[Path]:
@@ -38,19 +28,6 @@ def documents() -> list[Path]:
     if root.is_file():
         docs.append(root)
     return docs
-
-
-def declared_skill_count() -> int | None:
-    """The skill count the plugin manifest publishes, from its description."""
-    manifest = ROOT / ".claude-plugin" / "plugin.json"
-    if not manifest.is_file():
-        return None
-    try:
-        description = json.loads(manifest.read_text(encoding="utf-8"))["description"]
-    except (json.JSONDecodeError, KeyError, OSError):
-        return None
-    match = re.match(r"\s*(\d+)\b", description)
-    return int(match.group(1)) if match else None
 
 
 def main() -> int:
@@ -85,21 +62,14 @@ def main() -> int:
         return 1
 
     skills = [d for d in docs if d.parent != ROOT]
-
-    # Counting what happens to be there proves nothing: a bundle that loses a
-    # skill still passes, and `ls skills/ | wc -l` can be satisfied by a stray
-    # file that is not a skill at all. Compare against the number the plugin
-    # manifest publishes, which is the number users are promised.
-    declared = declared_skill_count()
-    if declared is not None and declared != len(skills):
-        print(f"Skill count mismatch: the manifest promises {declared} skills, "
-              f"{len(skills)} directories contain a loadable SKILL.md.")
+    if len(skills) != EXPECTED_SKILL_COUNT:
+        print(
+            f"Skill count mismatch: expected {EXPECTED_SKILL_COUNT} skills, "
+            f"found {len(skills)} loadable SKILL.md files."
+        )
         return 1
 
-    print(f"OK: {len(skills)} skills plus the root document parse and declare "
-          f"name and description"
-          + (f", matching the {declared} the manifest promises." if declared
-             else "."))
+    print(f"OK: {len(skills)} skills plus the root document parse and declare name and description.")
     return 0
 
 

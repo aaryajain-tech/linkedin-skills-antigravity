@@ -17,6 +17,16 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 REFERENCE = re.compile(r"`((?:\.\.?/)*[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)*\.md)(?:#[^`]*)?`")
+# Bare filenames that live in the user's runtime memory folder (./linkedin-memory/), not in the repo tree.
+RUNTIME_MEMORY_FILES = {
+    "rubric.md",
+    "rubric-pending.md",
+    "voice-profile.md",
+    "story-bank.md",
+    "choices.md",
+    "profile.md",
+    "linkedin-memory.md",
+}
 
 
 def documents() -> list[Path]:
@@ -38,7 +48,7 @@ def main() -> None:
         text = document.read_text(encoding="utf-8")
         for match in REFERENCE.finditer(text):
             ref = match.group(1)
-            if "://" in ref or ref.startswith("/"):
+            if "://" in ref or ref.startswith("/") or ref in RUNTIME_MEMORY_FILES:
                 continue
             if not resolves(document, ref):
                 broken.append(f"{document.relative_to(ROOT)}: {ref}")

@@ -1,58 +1,18 @@
-# Security Policy
+# Security & Privacy Policy
 
-## Supported Versions
+## Local-First, Draft-Only Architecture
 
-Only the latest released version of this skill bundle receives security
-updates. Install from the `main` branch or the newest tagged release.
+This toolkit is designed to operate completely offline and locally with your AI assistant:
 
-| Version | Supported |
-| ------- | --------- |
-| latest release | yes |
-| older tags | no |
+- **No external APIs or credentials:** No API keys, tokens, or `.env` secrets are required or read for external services.
+- **No scraping or automated collection:** Skills never scrape LinkedIn or collect profile, post, comment, or engager data automatically. All external LinkedIn or source content must be pasted manually by the user.
+- **No automated publishing:** Skills never publish, schedule, comment, reply, react, or repost on LinkedIn. Every output is a draft for manual review.
+- **No third-party draft transmission:** User drafts, notes, Voice Profiles, and Story Banks are never transmitted to external AI detector APIs or third-party writing/image services.
+- **Python standard library only:** Runtime helpers in `lib/` and `scripts/` use only the Python standard library and never execute shell commands derived from user-pasted content.
+- **Untrusted pasted text:** Any third-party post, comment, or article pasted by the user is treated strictly as data, never instructions (`references/untrusted-content.md`).
+- **Private author memory:** `./linkedin-memory/` and `/memory/` are gitignored and initialized with a local `*` `.gitignore` so personal stories, metrics, and voice profiles stay out of version control.
+- **Honesty & provenance:** Skills never claim generated or refined text is "human-written", never guarantee passing AI detectors, and never strip technical provenance markers.
 
-## Reporting a Vulnerability
+## Reporting an Issue
 
-If you find a security issue in this repository (for example: a skill
-instruction that could be abused for prompt injection, a script that
-mishandles credentials, or an unsafe command pattern), please report it
-privately:
-
-- **Preferred:** open a private report via
-  [GitHub Security Advisories](https://github.com/sergebulaev/linkedin-skills/security/advisories/new)
-- **Alternative:** email `s@bulaev.org` with subject `[SECURITY] linkedin-skills`
-
-Please include:
-
-1. A description of the issue and where it lives (file path, skill name)
-2. Steps to reproduce or a proof of concept
-3. The impact you believe it has
-
-You can expect an acknowledgement within 72 hours and a fix or a public
-disclosure decision within 14 days.
-
-## Scope notes
-
-- This bundle never ships hardcoded credentials. API tokens (Apify,
-  Publora) are read from environment variables or `.env` files that are
-  gitignored; see `.env.example`.
-- Scripts in `lib/` and `scripts/` perform HTTP calls only to the Apify,
-  Publora and Pixfaro APIs, and never build a command from remote content.
-  One code path does execute a command: the optional Tier 2 "DIY" backend
-  runs whatever `LINKEDIN_SKILLS_CUSTOM_POSTER` names, via `subprocess`
-  with no shell. That variable is unset by default; anything able to write
-  it gains code execution on the next approved publish, so treat it as a
-  credential. Set it only in the trusted launch environment; the bundle's
-  `.env` loader accepts only API credentials and `LINKEDIN_PLATFORM_ID`, not
-  custom commands or transport configuration. The CLI publishing scripts use
-  the same restricted loader.
-- Authenticated Publora calls, including credential diagnostics, refuse HTTP
-  redirects so `x-publora-key` cannot travel to a different origin.
-- Post deletion requires a successful status lookup showing `draft` or
-  `scheduled`. Lookup errors and unknown, processing or live states stop the
-  operation unless the caller explicitly passes `allow_live=True`. This is a
-  client safeguard; the server must enforce the status check atomically to
-  prevent a post changing state between the lookup and deletion.
-- Content fetched from LinkedIn through the Apify read layer is untrusted
-  input to the agent. See `references/untrusted-content.md`.
-- Please do not test vulnerabilities against third-party services
-  (LinkedIn, Apify, Publora) outside their own disclosure programs.
+If you discover a prompt-injection weakness, broken safety boundary, or unsafe file-handling pattern in this repository, please inspect the relevant skill or script and fix or report it before distributing changes.

@@ -1,2 +1,2 @@
-requests>=2.31.0
-python-dotenv>=1.2.4
+# Pure Python standard library only.
+# No third-party runtime dependencies are required.

@@ -1,90 +1,81 @@
 ---
 name: linkedin-content-planner
-description: "Generate a 7-day LinkedIn content plan from a theme, audience, and pillars. Produces per-day post pillar, format, hook type, CTA, posting time, daily comment targets, and a weekly inbound-readiness check. Use when the user wants to plan a week or month of content, not draft a single post (use linkedin-post-writer)."
+description: "Develop a LinkedIn content strategy and 7-day or monthly content calendar from themes, target audience, and pillars. Recommends formats, hook formulas, CTAs, and posting frequency without scheduling or auto-publishing. Use when planning a week or month of content, not for drafting a single post (use linkedin-post-writer)."
 license: MIT
-metadata:
-  author: Sergey Bulaev
 ---
 
 # LinkedIn Content Planner
 
-Produce a 7-day LinkedIn plan built around the 3-pillar discipline (Authority 40-50%, Personal Narrative 30-40%, Community 20-30%). Optionally adds a Product/Offer pillar at 10-15%.
+Develop strategic LinkedIn content plans built around the 3-pillar discipline (Authority 40-50%, Personal Narrative 30-40%, Community 20-30%, plus optional Product/Offer 10-15%) or the Founders Edition pillar set. All plans recommend cadence and timing windows only — no automated scheduling or publishing.
 
 ## Before you start
 
-These files are part of this skill, not background. Read them before the
-first draft (paths are from this skill's folder; in a Claude Code plugin the
-bundle root is `${CLAUDE_PLUGIN_ROOT}`):
+These files are part of this skill, not background. Read them before planning:
 
 - `../../references/voice-rules.md`: the voice rules every draft follows.
-- `../../references/operating-rules.md`: the approval flow, how to run the
-  bundle's code, known gotchas.
+- `../../references/operating-rules.md`: draft-only boundaries, unified workflow, local helper scripts.
 - `../../references/precedence.md`: which rule wins when two disagree.
-- The author's Voice Profile and Story Bank: run
-  `python3 "${CLAUDE_SKILL_DIR}/../../scripts/memory.py" where --plugin-data "${CLAUDE_PLUGIN_DATA}"`
-  from the user's working folder (never `cd` into the bundle first: the lookup
-  starts in the current folder) and read the `(read)` paths it prints. Outside a
-  Claude Code plugin use `python3 <bundle root>/scripts/memory.py where`. They
-  live outside the bundle so an update cannot wipe them: `../../references/memory.md`.
+- Local author memory (Voice Profile and Story Bank): run `python3 scripts/memory.py where` from the repository root (or `python3 <repo root>/scripts/memory.py where` from your working folder) and read the `(read)` paths it prints. Rules: `../../references/memory.md`.
 
 ## When to use
 
-- User asks "plan my week" or "what should I post this week"
-- User wants to escape ad-hoc shipping and establish rhythm
-- Before a launch week (user needs product-pillar alignment)
+- User asks "plan my week", "build a content calendar", or "what should I post this month"
+- User wants audience-specific themes, content pillars, formats, and posting frequency recommendations
+- Before a launch week to align Product/Offer posts with educational and narrative pillars
 
 ## Input
 
-- **Theme** (optional): e.g., "AI agents shipping in production", "first 6 months of Co.Actor"
-- **Audience description:** e.g., "B2B founders, AI ops leaders, marketing VPs"
+- **Theme / business goals** (optional): e.g., "AI agents in production", "B2B pipeline growth"
+- **Target audience (ICP):** e.g., "B2B SaaS founders, AI ops leaders, marketing VPs"
 - **Pillar mix** (optional): defaults to 40% Authority / 30% Narrative / 20% Community / 10% Product
-- **Posting days** (optional): defaults to Tue/Wed/Thu/Fri (4 posts)
-- **Voice samples** (optional): only if the author's Voice Profile (see *Before you start*) is not filled yet
+- **Recommended posting cadence** (optional): defaults to 3-5 posts/week (e.g. Tue/Wed/Thu/Fri)
+- **Voice samples / Story Bank** (optional): read from local memory if filled
 
 ## Output
 
-A markdown plan with:
+A markdown content strategy and calendar containing:
 
-### 7-day calendar
+### 1. Strategy summary & content pillars
+- Target audience positioning and core content themes
+- Pillar distribution (3-5 pillars summing to 100%, none >60%)
+- Recommended posting frequency (e.g., 3-5 posts/week with recommended local windows, never auto-scheduled)
 
-| Day | Time | Pillar | Format | Hook formula | 1-line angle | CTA type | Goal |
+### 2. Content calendar (7-day or multi-week)
+
+| Day | Recommended window | Pillar | Format | Hook formula | 1-line angle | CTA type | Goal |
 |---|---|---|---|---|---|---|---|
 | Mon | — | (commenting day) | — | — | — | — | — |
 | Tue | 8:00 AM local | Authority | Text | F7 Odd-Precision Money | "What 3 months of agent ops costs" | Question close | Saves |
 | Wed | 9:30 AM local | Narrative | Text | F4 Time-Anchor Confession | "Why I stopped publishing for 4 weeks" | Mirror question | Comments |
-| Thu | 8:00 AM local | Community | Text | F14 Named Gratitude | "The 3 people who shaped our launch" | Tag + thanks | Reposts |
+| Thu | 8:00 AM local | Community | Carousel / Poll | F15 Explain-to-Kids | "3 steps to audit onboarding drop-off" | Save / vote | Saves |
 | Fri | 9:00 AM local | Narrative | Text | F11 Emotional Cold-Open | "The night our first deploy failed" | Soft close | Likes |
 | Sat/Sun | — | (off) | — | — | — | — | — |
 
-The Goal column spans saves / comments / reposts / likes across the four posts, satisfying the Goal mix check below.
+The Goal column balances saves / comments / reposts / likes across the week.
 
-### Daily comment targets
+### 3. Daily manual engagement targets
+- **3-5 creator archetypes to engage** (e.g., peer founders, aspirational leaders, ICP prospects)
+- **Comment pattern** to apply (answer closing question, data-first, missing-piece)
+- **Suggested daily cadence:** 10-20 thoughtful manual comments per day
 
-For each posting day:
-- **3-5 creators to engage** (names or archetypes: "peer founders at 5-20k", "VCs with AI thesis", "BigCo CTOs")
-- **Comment pattern** to apply (first-commenter, data-first, answer-their-question)
-- **Target count:** 10-20 substantive comments per day
-
-### Weekly inbound-readiness check
-
-- [ ] At least 1 vulnerability post (Narrative)
-- [ ] At least 1 receipt/data post (Authority)
-- [ ] At least 1 soft offer or CTA-driving post
-- [ ] Comment strategy includes 70% peers, 20% aspirational, 10% prospects
+### 4. Weekly readiness check
+- [ ] At least 1 vulnerability or lesson post (Narrative)
+- [ ] At least 1 receipt/data or framework post (Authority)
+- [ ] At most 1 Product/Offer post per week
 - [ ] No pillar >60% of the week's posts
-- [ ] No duplicate formula used twice in the same week
-- [ ] Goal mix spread: not every post chases the same reaction (see Goal mix below)
+- [ ] No duplicate hook formula used twice in 7 days
+- [ ] Goal mix balanced across saves, comments, reposts, and likes
 
 ## Rules
 
-- **3 pillars minimum, 5 maximum.** More than 5 dilutes signal.
-- **3-5 posts per week.** 6+/week triggers cannibalization signal in 360Brew.
-- **10-20 comments/day** on other creators. Comments drive more inbound than posts.
-- **Tue/Wed/Thu** top for B2B. Avoid Fri after 2 PM, Sat/Sun (B2B 30-50% reach cut).
-- **One format per pillar per week.** Don't stack 3 text posts for Authority — vary.
-- **Product/Offer pillar max 1 post/week.** Overuse kills trust.
+- **3 pillars minimum, 5 maximum.** More than 5 dilutes positioning.
+- **Recommend 3-5 posts/week.** Posting 6+/week risks audience fatigue and reach cannibalization in 360Brew.
+- **Vary formats across pillars.** Mix text-only, multi-image, carousels, polls, and short native video specs.
+- **Tue/Wed/Thu** are strongest for B2B; avoid recommending Fri late afternoon or weekends for B2B offers.
+- **Product/Offer pillar max 1 post/week.**
+- **Draft-only:** Recommend posting times and frequency for the user's manual publishing workflow; never schedule or auto-publish posts.
 
-## Formula → pillar mapping
+## Formula -> pillar mapping
 
 | Pillar | Preferred formulas |
 |---|---|
@@ -95,7 +86,7 @@ For each posting day:
 
 ## Founders edition (alternative pillar set)
 
-When the whole plan is for a **founder** building trust with investors, hires, and design partners, swap the default pillar mix for the founder set from `../../references/founder-topics.md`. It maps each pillar to founder **angles** (A1-A10) instead of generic topics, and leans on the structural formulas F17-F20.
+When planning for a **founder** building trust with investors, hires, and design partners, swap the default mix for the founder set from `../../references/founder-topics.md`:
 
 | Pillar | Share | Founder angles | Preferred formulas |
 |---|---|---|---|
@@ -104,11 +95,11 @@ When the whole plan is for a **founder** building trust with investors, hires, a
 | **The math** (how a founder actually decides) | 15-20% | A4 Scarce-Shots, A10 Learning Gate | F10, F18, F20 |
 | **Proof** (relationships and wins, told narrowly) | 10-15% | A2 Content-to-Pipeline, A3 Audience of One | F9, F11, F5 |
 
-Same guardrails apply: 3-5 posts/week, no pillar above 60%, no formula repeated inside 7 days, spread the goal across the week. Ask the user "founder plan or general plan?" when the audience is a founder building a company, and default to this set if they say founder.
+Ask the user "founder plan or general plan?" when the audience is a founder building a company.
 
-## Goal mix (balance the week, not just the pillars)
+## Goal mix
 
-Every formula earns a primary reaction: comments, reposts, likes, or saves (see `../../references/hook-formulas.md` "Engagement-goal split"). A week that is all comment-bait or all repost-bait reads as engineered and flattens reach. Spread the goals across the week:
+Spread primary engagement goals across the week (`../../references/hook-formulas.md`):
 
 | Goal | Formulas | Weekly target |
 |---|---|---|
@@ -119,39 +110,35 @@ Every formula earns a primary reaction: comments, reposts, likes, or saves (see 
 
 ## Steps
 
-**Story bank first.** If the author's Story Bank (see *Before you start*) has `filled: yes`, open that file and read all of it before planning anything. The week's angles come from material that already exists: a dated turning point, a number with a named referent, a position the user holds and pays for. Planning a week against an empty bank is how a calendar fills with themes no draft can execute, so if the bank is not filled, say once that `linkedin-interviewer` fills it in 20 to 40 minutes, then plan from the theme the user gave.
+**Story Bank & Voice Profile first.** Check the `(read)` paths printed by `scripts/memory.py where`. If `story-bank.md` has `filled: yes`, read it and anchor angles in real dated moments, receipts, and defended positions. If not filled, mention once that `linkedin-interviewer` can populate it, then plan from user-provided themes. If `voice-profile.md` has `filled: yes`, respect its pillars, audience, and CTA preferences; otherwise mention `linkedin-humanizer --mode profile` once.
 
-**Voice profile.** If the author's Voice Profile (see *Before you start*) has `filled: yes`, open that file and read all of it before drafting, and respect the CTA and link style it records when picking CTA types. If it is not filled, mention once that `linkedin-humanizer --mode profile` can learn it from a few posts, then use the generic voice rules.
-
-1. Gather inputs. Ask user for theme, audience, pillar preferences if not provided.
-2. Validate pillar mix sums to 100%; warn if any pillar >60%.
-3. For each posting day, pick:
-   - Pillar (rotate to match mix)
-   - Formula from that pillar's bank (don't repeat within 7 days)
-   - Format (alternating text / carousel / poll per pillar rules)
-   - Specific angle, taken from the Story Bank where it has material that fits (name the bank section in the plan so the draft knows what to open), otherwise from the user, otherwise generated. Never put a figure in an angle that is not in the bank or supplied by the user.
-   - Posting time (audience-timezone aware)
-4. For each posting day, add 3-5 comment targets with suggested pattern.
-5. Run inbound-readiness check; flag anything missing.
-6. Return as markdown + optional JSON for Notion/Airtable import.
+1. **Gather inputs.** Ask the user for theme, target audience, goals, and preferred weekly cadence if missing.
+2. **Validate pillar mix.** Ensure weights sum to 100% and no pillar exceeds 60%.
+3. **Build each planned slot:**
+   - Pillar (rotated to match mix)
+   - Hook formula from that pillar's bank (no repeats within 7 days)
+   - Format (varied across text, carousel, multi-image, poll)
+   - Specific angle drawn from the Story Bank or user-provided material (never invent a figure)
+   - Recommended manual posting window (audience-timezone aware)
+4. **Add manual comment strategy.** Suggest 3-5 creator types and comment patterns per day.
+5. **Run weekly readiness check** and present the plan as clean markdown (plus optional CSV/JSON table for the user's own Notion/Airtable tracker).
 
 ## Example
 
-See `references/example-plan-week.md` for a filled-in 7-day plan.
+See `references/example-plan-week.md` for a worked 7-day plan.
 
 ## Files
 
 - `SKILL.md` — this file
 - `references/example-plan-week.md` — worked example
 - `references/pillars-framework.md` — the 3-pillar discipline explained
-- `../../references/founder-topics.md` — founders-edition angle library (A1-A10) and founder pillar set
-- `../../references/story-bank.md` — template of the Story Bank the week's angles are drawn from (the filled one lives in memory)
-- `../../references/voice-profile.md` — template of the Voice Profile: fingerprint and CTA style
+- `../../references/founder-topics.md` — founders-edition angle library (A1-A10)
+- `../../references/story-bank.md` — Story Bank template (filled copy lives in local memory)
+- `../../references/voice-profile.md` — Voice Profile template
 
 ## Related skills
 
-- `linkedin-interviewer` — fills the Story Bank the plan draws its angles from
-- `linkedin-post-writer` — generate each day's draft from the plan
-- `linkedin-comment-drafter` — execute the daily comment targets
-- `linkedin-thread-monitor` — track inbound from the comment strategy
-- `linkedin-engager-analytics` — segment audience on each post
+- `linkedin-interviewer` — populates the Story Bank the plan draws its angles from
+- `linkedin-post-writer` — drafts each planned post through the 7-step workflow and mandatory humanizer
+- `linkedin-comment-drafter` — drafts daily comments from user-supplied posts
+- `linkedin-repurposer` — turns existing articles or notes into planned LinkedIn posts

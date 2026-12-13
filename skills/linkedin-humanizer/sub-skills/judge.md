@@ -10,20 +10,17 @@ Memory files and settings: `../../../references/memory.md`.
 
 ## Clean context, by surface
 
-Build the brief once, from the user's working folder (never after `cd` into the
-bundle: the memory lookup starts in the current folder):
-`python3 "<bundle root>/scripts/judge.py" prompt --draft draft.md --plugin-data "<CLAUDE_PLUGIN_DATA path>"`
-(the path the humanizer's *Before you start* block shows; the shell does not
-set that variable, and without it a plugin install judges against no rubric)
+Build the brief once from the user's working folder:
+`python3 "<repo root>/scripts/judge.py" prompt --draft draft.md`
 (or `lib.judge.build_prompt(draft, rules, gold, settings)`). It carries the
 active rules, the newest gold posts, the statistics and the draft, and nothing
-from the drafting conversation. Then:
+from the drafting conversation. Then run the brief in a clean context:
 
 | Surface | Run the judge as |
 |---|---|
-| Claude Code | a fresh subagent given only the brief |
-| Codex | a separate process: `codex exec "<brief>"` |
-| Chat (claude.ai, apps) | tell the author: "Paste this into a new conversation and paste the answer back", followed by the brief |
+| Agent with subagent support | a fresh subagent given only the brief |
+| Separate CLI session | a separate non-interactive process given only the brief |
+| Chat | tell the author: "Paste this into a new conversation and paste the answer back", followed by the brief |
 
 Never judge in the drafting context and call it a clean judge. The brief
 carries the newest five gold posts as full examples; the statistics use every
@@ -35,8 +32,8 @@ and refuse a `--memory` folder that does not exist.
 One JSON object (shape in the brief): issues with rule id, severity, the exact
 quoted words and a fix; voice scores 1-5 on rhythm, vocabulary, stance,
 structure and specificity; an overall score out of 10; the three edits that
-would help most. Read it with `python3 "<bundle root>/scripts/judge.py" check --verdict
-answer.txt --round N --plugin-data "<CLAUDE_PLUGIN_DATA path>"` (the round is required) or
+would help most. Read it with `python3 "<repo root>/scripts/judge.py" check --verdict
+answer.txt --round N` (the round is required) or
 `lib.judge.parse_verdict(answer, rules)`. Severity is taken from **rubric.md**
 by rule id, not from the judge's label: a cited severe rule is severe even if
 the judge called it mild, and `general`, `stats` or an unknown id is mild. An

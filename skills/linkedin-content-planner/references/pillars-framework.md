@@ -206,7 +206,7 @@ When multiple creators post from the same brand/topic cluster, coordinate via a 
 - Two team members commenting on the same third-party thread within 1 hour (reads as brigading)
 - Duplicate carousels/frameworks shipped in the same week
 
-Rule: before scheduling, check what teammates published in the last 72h and what they have queued for the next 48h.
+Rule: before posting manually, check what teammates posted in the last 72h and what is planned for the next 48h.
 
 ## Comment-first allocation
 

@@ -1,6 +1,6 @@
 # Humanizer Pre-Publish Checklist (V3, 2026-09)
 
-Every post must pass this before the approval card is shown. If any fail, rewrite that section and re-run. Full rules: `../../linkedin-humanizer/references/scrub-rules.md`. The unit is the paragraph: one marker is English, three is a signature.
+Every post must pass this before the final draft is presented. If any fail, rewrite that section and re-run. Full rules: `../../linkedin-humanizer/references/scrub-rules.md`. The unit is the paragraph: one marker is English, three is a signature.
 
 ## SCRUB (score, then delete or replace)
 

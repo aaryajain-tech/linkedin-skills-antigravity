@@ -1,79 +1,69 @@
-# LinkedIn Post Audit
+# LinkedIn Authenticity & Quality Audit (`--mode audit`)
 
-Run any post draft through the 2026 heuristic checklist. Catches AI tells, timing/format issues, length violations, and structural weaknesses before publishing.
+Reviews any LinkedIn draft against the **9-point Authenticity & Quality Audit** and 2026 LinkedIn readability/credibility heuristics without silently rewriting unless asked (or automatically triggering Step 6 refinement inside the unified content workflow).
 
 ## When to use
 
-- Before publishing a hand-written or AI-drafted post
-- When `linkedin-post-writer` finishes a draft (auto-invoked)
-- When a recent post didn't land and the user wants a post-mortem
+- Automatically as Step 5 of `linkedin-post-writer` and `linkedin-repurposer`
+- Standalone when the user runs `linkedin-humanizer --mode audit` on a draft
+- For post-mortem diagnostics on a draft that feels flat, repetitive, or overly promotional
 
 ## Input
 
-- A post draft (plain text)
-- Optional: target audience, scheduled time, format (text / carousel / video / image)
+- A LinkedIn post or comment draft (plain text)
+- Optional: user-supplied source material (to verify factual accuracy), target audience, format, and local `voice-profile.md` / `rubric.md`
 
-## Output
+## The 9-point Authenticity & Quality Audit
 
-- **Pass/Fail** header
-- **Blockers** (must fix before publishing): em dash density over the cap, paragraphs at 3+ AI markers, reveal bridges, external links in body
-- **Warnings** (ship-risky): staccato stacks, sincerity markers, missing referenced numbers, generic close
-- **Score estimates:** per-paragraph tell density, approximate first-hour reach fit. No detector score: on 100-300 word text those are noise and the skill does not promise to beat them
-- **Suggested fixes:** inline rewrites for each issue
-- **Timing recommendation:** best window given audience
+Score each criterion (**Pass / Needs Refinement / Fail**) with specific evidence from the draft:
 
-## Checks
+1. **Naturalness of language:** Sounds like an informed practitioner speaking plainly; free of stilted phrasing and robotic transitions.
+2. **Consistency of author voice:** Matches the author's `voice-profile.md`, `gold/` examples, and `rubric.md` (or clean professional register if no profile exists).
+3. **Clarity:** Core point is immediately obvious; sentences are crisp and unambiguous.
+4. **Originality of expression:** Avoids recycled viral templates, generic takeaways, and predictable conclusions.
+5. **Repetitive wording:** No repeated sentence openers, echoed buzzwords, or redundant paragraph patterns.
+6. **Generic AI-style patterns:** No paragraph at 3+ density markers (`../references/audit-ai-tells.md`), zero reveal bridges ("The result?", "Here's what", "Stop X, start Y"), zero negative parallelism ("It's not just X, it's Y"), zero staccato stacks, zero sincerity announcements ("Let me be honest"), em dashes within ~1 per 100 words.
+7. **Factual accuracy:** Every number, quote, date, and claim matches the user-supplied source or Story Bank with zero invented metrics or experiences.
+8. **LinkedIn readability:** Hook lands within the first 140-210 chars; 1-2 sentence paragraphs with blank lines; 0-2 hashtags at the end; zero external links in body; <= 3,000 chars.
+9. **Professional credibility:** Grounded, specific, appropriate emotional depth without excessive emojis, engagement bait, or forced controversy.
 
-### Blockers (auto-fail)
-1. Em dash density above ~1 per 100 words (1-2 per post); en dash between clauses; double dash. A single em dash is not a blocker
-2. External link in body (not in first comment)
-3. Post exceeds 3,000 chars (LinkedIn hard limit)
-4. Opens with "In today's fast-paced world...", a reveal bridge ("Here's what", "Stop X, start Y"), or a sincerity announcement ("Let me be honest")
-5. Ends with "What do you think?", "Thoughts?", "Let that sink in."
-6. Any paragraph with 3+ vocabulary / grammar markers, or any negative-parallelism / "The result?" reveal bridge (see `../references/audit-ai-tells.md`)
-7. Frames LinkedIn as inferior in a LinkedIn post (algo penalty)
+**Rule:** Do **not** output AI-detector probability estimates, claim the text is "human-written", or promise detector bypass. Report concrete writing and credibility findings only.
 
-### Warnings (flag with suggested fix)
-8. Hook doesn't fit in first 210 chars (mobile `…see more` cutoff)
-9. Length outside 900-1,300 sweet spot (or 1,500-1,900 for long-form with breaks)
-10. A paragraph that reads machine-flat (4+ sentences all the same length, no clause doing work). Flag that paragraph only; sentence-length variance is not a reach lever on LinkedIn, so never suggest adding variance as a tactic
-11. No odd-precision number with a named referent (a bare number does not clear this)
-12. No named entity
-13. No first-person sensory detail
-14. Stacked or perfectly parallel rule-of-three, or 3+ triads in the post (one natural triad passes)
-15. More than 2 hashtags
-16. User's own product named more than once
-17. Missing reaction-prompting moment: a specific, dated, uncomfortable fact stated flat, or an opinion with stakes. A framed confession ("I'll be honest, this hurt") does not clear this; the frame is the tell
-18. Passive voice >10%
-18a. Staccato stacks ("Short. Punchy. Done.", "No X. No Y. Just Z.", "All the X. None of the Y."), one-word paragraphs, more than 2 standalone fragments, or a long/short/long/short seesaw
-18b. Hedging stack or sincerity marker mid-post ("perhaps", "it seems", "honestly?", "real talk")
-18c. Over-scrubbed: uniformly flat tone, zero em dashes and zero triads in a long post, no reaction or opinion anywhere
-19. First line is not a complete standalone hook (it needs line 2 to make sense). 2026 corpus: every top post front-loads a full hook before the fold.
-20. No blank line after the hook / wall-of-text open. Winners use heavy whitespace: one idea per line, blank line after the hook.
-21. Emoji sprinkled mid-text in a narrative post, or more than 2-3 total in prose. Top posts front-load 1-2 meaningful emoji; serious/contrarian posts use zero. Exempt: structured glossary/list formats (e.g. F15 Explain-to-Kids) where one emoji anchors each line on purpose.
-22. Comment-gate ("comment X and I'll DM you...") in a post whose goal is thought leadership. Organic top performers use zero hard comment-gates; only flag-clear when the post's goal is list-building (then F6 is intentional).
-23. No clear primary goal: the post chases comments, reposts, likes, and saves all at once. Pick one (see `../../../references/hook-formulas.md` "Engagement-goal split").
+## Blockers & warnings checklist
 
-### Info (neutral notes)
-24. Suggested posting time given audience
-25. Format recommendation (text / carousel / video) given topic
-26. Similar-hook detection: if this post's first 100 chars match a recent post
+### Blockers (must refine before final draft)
+1. Em dash density above ~1 per 100 words (1-2 per post); en dash between clauses; double dash (`--`).
+2. External link in post body (move to a first-comment draft note).
+3. Exceeds 3,000 characters.
+4. Generic AI opener ("In today's fast-paced world..."), reveal bridge ("Here's what", "Stop X, start Y"), or sincerity announcement ("Let me be honest").
+5. Dead engagement closer ("What do you think?", "Thoughts?", "Let that sink in.", "Comment YES").
+6. Any paragraph with 3+ vocabulary/grammar markers, or any negative parallelism (`../references/audit-ai-tells.md`).
+7. Factual inconsistency, unverified quote, or invented metric/opinion.
+8. Frames LinkedIn as inferior in a LinkedIn post.
 
-## Steps
+### Warnings (refine when weak)
+9. Hook fails to stand alone in the first 140-210 chars before `... see more`.
+10. Length outside target band (900-1,300 medium, 1,500-1,900 long-form).
+11. Machine-flat paragraph (4+ sentences of identical length) or over-scrubbed sterile prose (zero personality/reaction).
+12. Missing concrete referent, named entity, or real practitioner detail.
+13. Stacked/parallel triads or 3+ triads in a post.
+14. More than 2 hashtags, or emoji clustering (`emoji-detector.md`).
+15. Product self-promo name-dropped more than once.
+16. Passive voice >10% outside technical reporting.
 
-1. Parse draft into sentences, paragraphs, first-210-char hook.
-2. Run each blocker check; collect failures.
-3. If any blockers, return **FAIL** with specific fix suggestions; optionally offer auto-rewrite.
-4. If no blockers, run warnings.
-5. Report per-paragraph tell density (markers per paragraph, em dashes per 100 words, fragment count, triad count). Do not estimate a detector score.
-6. Return structured report.
+## Output format
+
+- **Overall Verdict:** `PASS` | `REFINE` | `FAIL`
+- **9-Point Audit Scorecard:** one concise line per criterion (1-9)
+- **Blockers & Warnings:** exact quoted lines + concrete fix suggestions
+- **Readability & Density Metrics:** character count, word count, em-dash count, fragment count, paragraphs at 3+ markers
+- **Next action:** if inside the unified workflow and any criterion is `Needs Refinement` or `Fail`, automatically revise (Step 6) and re-audit before presenting the final draft.
 
 ## Example
 
-See `../references/audit-examples.md` for worked examples.
+See `../references/audit-examples.md` for worked audit examples.
 
+## Related
 
-## Related skills
-
-- `linkedin-humanizer` — aggressive rewrite if audit fails
-- `linkedin-post-writer` — regenerate draft using a proven formula
+- `../SKILL.md` — humanization engine (Passes 1-4)
+- `linkedin-post-writer` — automatically invokes this audit in Step 5

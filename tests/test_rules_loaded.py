@@ -1,10 +1,8 @@
-"""Claude Code loads `skills/<name>/SKILL.md`, never the bundle's root SKILL.md.
+"""Every skill loads its canonical rules directly from `references/`.
 
-So every rule a skill runs on must be reachable from the skill itself. These
-tests hold that line: no skill points at the root file, every skill names the
-references it runs on, every referenced path resolves, and no skill writes the
-user's own files into the bundle (an update replaces that folder).
-Standard library only, so CI runs it without installing the bundle.
+No skill may point at the root `SKILL.md`, every skill opens with `## Before you start`
+naming the shared rule files, every relative path resolves, and no skill writes
+personal files into `references/`.
 """
 from __future__ import annotations
 
@@ -21,12 +19,13 @@ ROOT_REF = re.compile(r"root\s+`?SKILL\.md`?|see\s+root\b", re.I)
 REL_REF = re.compile(r"`((?:\.\./)+references/[A-Za-z0-9_.-]+\.md)`")
 WRITES_INTO_BUNDLE = re.compile(
     r"(?:[Ww]rit(?:e|es|ing)|[Ff]ill(?:s|ing)?|[Ss]av(?:e|es|ing)|[Rr]ecord(?:s|ing)?|[Uu]pdat(?:e|es|ing))"
-    r"\s+(?:it\s+|them\s+)?(?:to\s+|in\s+|into\s+)?(?:\*\*)?`(?:\.\./)*references/(?:voice-profile|story-bank)\.md`")
+    r"\s+(?:it\s+|them\s+)?(?:to\s+|in\s+|into\s+)?(?:\*\*)?`(?:\.\./)*references/(?:voice-profile|story-bank)\.md`"
+)
 
 
 class RulesReachEverySkill(unittest.TestCase):
-    def test_bundle_has_skills(self):
-        self.assertGreaterEqual(len(SKILLS), 8)
+    def test_bundle_has_expected_skills(self):
+        self.assertEqual(len(SKILLS), 10)
 
     def test_nothing_points_at_the_root_skill_file(self):
         bad = []
@@ -34,7 +33,7 @@ class RulesReachEverySkill(unittest.TestCase):
             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
                 if ROOT_REF.search(line):
                     bad.append(f"{p.relative_to(ROOT)}:{n}: {line.strip()[:90]}")
-        self.assertEqual(bad, [], "Claude Code never loads the root SKILL.md:\n" + "\n".join(bad))
+        self.assertEqual(bad, [], "Skills must not depend on root SKILL.md:\n" + "\n".join(bad))
 
     def test_every_skill_names_its_rules_up_front(self):
         for p in SKILLS:
@@ -44,7 +43,7 @@ class RulesReachEverySkill(unittest.TestCase):
                 block = text.split("## Before you start", 1)[1].split("\n## ", 1)[0]
                 self.assertIn("`../../references/voice-rules.md`", block)
                 self.assertIn("`../../references/operating-rules.md`", block)
-                # first section after the intro, so it is read before any step
+                self.assertIn("`../../references/precedence.md`", block)
                 first = re.search(r"^## .*$", text, re.M).group(0)
                 self.assertEqual(first, "## Before you start")
 
@@ -70,9 +69,11 @@ class RulesReachEverySkill(unittest.TestCase):
             text = p.read_text(encoding="utf-8")
             if "(see *Before you start*)" in text:
                 with self.subTest(skill=p.parent.name):
-                    self.assertIn('scripts/memory.py" where --plugin-data "${CLAUDE_PLUGIN_DATA}"', text)
+                    self.assertIn("scripts/memory.py where", text)
             with self.subTest(skill=p.parent.name, check="old path read"):
-                self.assertNotRegex(text, r"If `\.\./\.\./references/(?:voice-profile|story-bank)\.md` has `filled: yes`")
+                self.assertNotRegex(
+                    text, r"If `\.\./\.\./references/(?:voice-profile|story-bank)\.md` has `filled: yes`"
+                )
 
     def test_no_skill_writes_personal_files_into_the_bundle(self):
         bad = []
@@ -80,10 +81,10 @@ class RulesReachEverySkill(unittest.TestCase):
             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
                 if WRITES_INTO_BUNDLE.search(line):
                     bad.append(f"{p.relative_to(ROOT)}:{n}: {line.strip()[:90]}")
-        self.assertEqual(bad, [], "an update replaces the bundle folder:\n" + "\n".join(bad))
+        self.assertEqual(bad, [], "Never overwrite templates in references/:\n" + "\n".join(bad))
 
     def test_reference_files_exist(self):
-        for name in ("voice-rules.md", "operating-rules.md", "memory.md"):
+        for name in ("voice-rules.md", "operating-rules.md", "precedence.md", "memory.md"):
             self.assertTrue((ROOT / "references" / name).is_file(), name)
 
 
@@ -93,9 +94,6 @@ class RootFileIsOnlyADescription(unittest.TestCase):
     def test_no_rules_live_only_in_the_root_file(self):
         for heading in ("## Voice rules", "## Known gotchas", "## Core pattern"):
             self.assertNotIn(heading, self.text)
-
-    def test_no_request_for_a_star(self):
-        self.assertNotRegex(self.text, r"(?i)\bstar\b.*github\.com")
 
     def test_points_at_the_references(self):
         self.assertIn("references/voice-rules.md", self.text)

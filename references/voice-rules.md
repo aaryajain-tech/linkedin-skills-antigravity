@@ -1,53 +1,59 @@
-# Voice Rules for Comments
+# Global LinkedIn Voice Rules
+
+Canonical voice rules followed by every draft (posts, comments, replies,
+repurposed content, and profile copy) unless overridden by the author's
+`voice-profile.md` or `rubric.md`.
 
 ## Hard rules
 
-1. **Em dashes (`—`) capped at about 1 per 100 words** (so 0-1 in a comment, 1-2 in a post). The character is no longer a tell (2026 models use fewer than humans); the density is. Replace the excess with a comma, colon or parentheses, never a period. No en dashes (`–`) between clauses, no double dashes (`--`).
-2. **Use `..` as soft pause** when you'd reach for a second em dash. Feels human, matches the author's own rhythm.
-3. **Capitalize personal names, company names, product names** (HubSpot, Claude, etc.). Lowercase reads as disrespectful.
-4. **Sentence starts can be lowercase** (natural voice), but names inside are always capitalized.
-5. **Don't mention the user's own product by name** in comments on third-party posts. Describe what they do instead ("our AI content system", "the platform we're building").
-
-6. **Specific numbers beat adjectives.** `47%` beats `significant`, "in 28 days" beats "fast".
-7. **One sharp insight plus a conversation hook** beats three vague points, in a comment and in a post.
+1. **Em dashes (`—`) capped at about 1 per 100 words** (0-1 in a comment, 1-2 in
+   a post). Density is the tell, not the single character. Replace excess em dashes
+   with a comma, colon, parentheses, or a clean rewrite, never a period. No en
+   dashes (`–`) between clauses, no double dashes (`--`).
+2. **Use `..` as a soft pause** sparingly when a second em dash is tempting and
+   it fits the author's voice.
+3. **Capitalize personal names, company names, and product names** (HubSpot,
+   Claude, etc.). Lowercase names read as careless or disrespectful.
+4. **Lowercase sentence starts** are fine only when they match the author's
+   established voice profile; proper nouns inside always stay capitalized.
+5. **Never self-promote by name in third-party comments.** Describe what you do
+   or build functionally instead of dropping product names.
+6. **Specific numbers beat vague adjectives.** `47%` beats `significant`;
+   "in 28 days" beats "fast". Never invent numbers — ask the user if missing.
+7. **One sharp insight plus a real close** beats three vague points in both
+   comments and posts.
 
 ## Length and the fold
 
-- Posts: 900-1,300 characters is the sweet spot. Comments: 200-350.
-- The hook lives in the first 210 characters, before "... see more" on mobile.
+- **Medium posts:** 900-1,300 characters sweet spot; 1,500-1,900 for structured
+  long-form; 3,000 character LinkedIn hard limit.
+- **Mobile fold:** The hook must land in the first 140-210 characters before
+  `... see more`.
+- **Comments:** 200-350 characters.
+- **Replies:** 150-300 characters.
 
 ## Vocabulary blacklist
 
-Never use in comments:
-- leverage, utilize, facilitate, streamline, robust, seamless, delve, navigate, unlock, harness, foster, cultivate
-- fundamentally, essentially, ultimately, crucially, notably
-- landscape, ecosystem, paradigm, realm, tapestry, journey
-- "It's not just X, it's Y"
+Avoid AI-cluster words and generic filler:
+- leverage, utilize, facilitate, streamline, robust (except technical sense),
+  seamless, delve, navigate, unlock, harness, foster, cultivate, elevate, empower
+- fundamentally, essentially, ultimately, crucially, notably, particularly
+- landscape, ecosystem, paradigm, realm, tapestry, journey, nuanced, multifaceted, holistic
+- "It's not just X, it's Y" (and all negative parallelism forms)
 - "In today's fast-paced world"
-- "Game-changer", "deep dive", "at the end of the day"
+- "Game-changer", "deep dive", "at the end of the day", "needle-moving"
 
 ## Structure
 
-- 200-350 chars. Two short paragraphs max. Line break between them.
-- One concrete number or named entity per comment minimum.
-- One line that could be screenshot and quoted standalone.
-- Never end with "What do you think?" — dead prompt. End with a specific question or a clean landing.
+- Short, readable paragraphs (1-2 sentences) with blank lines between ideas.
+- One concrete number with a named referent or one named entity per piece minimum.
+- Never end with dead prompts like "What do you think?" or "Thoughts?". End with
+  a specific, topic-anchored question or a clean landing.
 
 ## Anti-patterns
 
 - Thesis restatement ("so true, AI is changing everything")
 - Generic praise ("great insight!", "love this")
 - Overused openers: "This.", "100%", "Couldn't agree more"
-- Rule of three ("faster, cheaper, better")
-- Passive voice over 10% of clauses
-
-## Algorithmic Scoring Criteria (NLP-level)
-
-LinkedIn's ranker runs NLP on comments and rewards:
-
-- **Depth** — comments with ≥12 words and multiple sentence structures
-- **New keywords** — introduce at least one noun/concept NOT already in the parent post
-- **Questions** — end with one that invites a sub-thread
-- **Sub-thread sparks** — comments that generate replies from the author AND other commenters count as a strong signal
-
-**Before submitting, check:** does your comment add at least one noun/concept not already in the post? If no, rewrite.
+- Stacked or interchangeable rule-of-three lists ("faster, cheaper, better")
+- Passive voice over 10% of clauses (outside technical/scientific reporting)

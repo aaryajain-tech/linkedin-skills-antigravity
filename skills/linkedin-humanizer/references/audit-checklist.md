@@ -38,7 +38,7 @@ Run every draft through this before publishing. **Any FAIL = fix before posting.
 - [ ] Zero external links in post body (move to first comment if needed)
 - [ ] Not framing LinkedIn as inferior to other platforms
 - [ ] Publishing from personal profile (not company page — 6-8x reach difference)
-- [ ] Publish time matches author's usual slot (audience training)
+- [ ] Manual posting window matches author's usual slot (audience training)
 - [ ] Not the 2nd post today (360Brew cannibalizes 2+/day)
 
 ## Post-publish plan (first 90 min)

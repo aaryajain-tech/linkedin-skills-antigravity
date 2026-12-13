@@ -224,7 +224,7 @@ def parse_entries(text: str) -> list[dict]:
 def quote_untrusted(text: str, limit: int = 300) -> str:
     """One line, no headings, in double quotes: it cannot pose as an entry or a
     field. Every evidence quote goes through this, the author's own text
-    included, because a final fetched back from Publora is fetched content."""
+    included, because pasted external text is untrusted content."""
     flat = re.sub(r"\s+", " ", text.replace("#", "")).strip().replace('"', "'")
     return f'"{flat[:limit]}"'
 

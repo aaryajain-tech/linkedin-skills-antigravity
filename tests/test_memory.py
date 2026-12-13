@@ -3,7 +3,7 @@
 A plugin update replaces the bundle's folder, so the one property that matters
 is that the user's filled files are read from, and written to, a folder the
 update does not touch, while a profile filled in the old place keeps working.
-Loads lib/memory.py by path: the package __init__ needs `requests`, this does not.
+Loads lib/memory.py by path directly (the entire lib/ package uses Python stdlib only).
 """
 from __future__ import annotations
 
@@ -141,16 +141,6 @@ class KeptPrivate(unittest.TestCase):
         self.assertIn(f"{memory.DIR_NAME}/", ignored)
         self.assertIn("/memory/", ignored)
 
-    def test_codex_package_carries_the_blank_template(self):
-        pkg = ROOT / ".codex-marketplace" / ROOT.name / "memory.example"
-        if not pkg.parent.is_dir():
-            self.skipTest("no Codex package in this checkout")
-        for src in (ROOT / "memory.example").rglob("*.md"):
-            copy = pkg / src.relative_to(ROOT / "memory.example")
-            with self.subTest(file=src.name):
-                self.assertTrue(copy.is_file())
-                self.assertGreater(copy.stat().st_size, 0)
-
     def test_yes_gate_is_strict(self):
         self.assertTrue(memory.is_explicit_yes("yes"))
         self.assertTrue(memory.is_explicit_yes("да, P-001", ids=["P-001"]))
@@ -201,27 +191,6 @@ class NewFolderIsIgnored(unittest.TestCase):
         dest = Path(tempfile.mkdtemp()) / "m"
         memory.init(dest)
         self.assertEqual((dest / ".gitignore").read_text(encoding="utf-8").split()[-1], "*")
-
-
-class CodexPackageTemplates(unittest.TestCase):
-    """The package ships what git holds, never a working-tree fill."""
-
-    def _index(self, rel):
-        out = subprocess.run(["git", "show", f":{rel}"], cwd=ROOT, capture_output=True, encoding="utf-8")
-        return out.stdout if out.returncode == 0 else None
-
-    def test_personal_templates_match_the_index_and_are_blank(self):
-        pkg = ROOT / ".codex-marketplace" / ROOT.name / "references"
-        if not pkg.is_dir():
-            self.skipTest("no Codex package in this checkout")
-        for name in ("voice-profile.md", "story-bank.md"):
-            src = self._index(f"references/{name}")
-            if src is None:
-                continue
-            with self.subTest(file=name):
-                text = (pkg / name).read_text(encoding="utf-8")
-                self.assertEqual(text, src)
-                self.assertRegex(text, r"(?m)^\s*[-*]?\s*filled:\s*no\b")
 
 
 if __name__ == "__main__":

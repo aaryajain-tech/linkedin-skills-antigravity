@@ -9,7 +9,7 @@ Pattern data from MagicPost LinkedIn analysis (Feb 2026, 220 engagement viral po
 - Before publishing any AI-drafted post or comment
 - As a pre-pass before `linkedin-humanizer` (catches a tell humanizer doesn't fix)
 - When the audit pass flags "feels AI" without a specific reason
-- When auditing a backlog of scheduled posts for AI signature emojis
+- When auditing a backlog of drafted posts for AI signature emojis
 
 ## Input
 

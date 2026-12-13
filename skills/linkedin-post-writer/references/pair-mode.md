@@ -11,7 +11,7 @@ Every line the author wrote comes back word for word, in the same order.
 `lib.grounding.author_text_preserved(author_text, output)` checks it before the
 result is shown; a failure means the output is redone, not explained.
 Spelling slips: list them under the draft as suggestions, do not fix them
-inline. The humanizer does not run over the author's lines in this mode; if
+inline. The humanizer does not rewrite the author's own lines in this mode; if
 the author wants a scrub, they ask for one afterwards. The judge may run, but
 in pair mode it **reports only**: its issues and fixes are shown to the author
 as suggestions, and the revise-and-judge loop does not touch their lines.
@@ -23,9 +23,9 @@ is replaced by its result; everything around it stays.
 
 | Command | Does | Source rule |
 |---|---|---|
-| `[FIND: what]` | finds one example, figure or quote that supports the line above, and inserts it with its link | a real source the author gave, or one fetched and linked; quotes word for word (`source-grounding.md` §3). Nothing found: `[FIND: what, nothing found]` stays in place |
+| `[FIND: what]` | finds one example, figure or quote from the user's supplied sources or Story Bank that supports the line above | a real source the author gave; quotes word for word (`source-grounding.md` §3). Nothing found: `[FIND: what, nothing found]` stays in place |
 | `[EXPAND]` | develops only the point it sits under into 2-4 sentences | only from the author's own notes or memory (Story Bank, gold posts). Nothing there: ask, and leave `[EXPAND]` in place |
-| `[CHART: what]` | makes a Pixfaro card from data in the source: `stat-card` for one number, `table-card` for a small table, `checklist-card` for 3-5 points, via `lib.card(template, slots)` | every value on the card is in the source; `stat-card` and `table-card` take the source in their `source` slot, `checklist-card` (no such slot) in its `footer`. Inserts `[image: <url>]` and attaches it on publish via `media_urls`. No Pixfaro key: hands back the slots to render manually |
+| `[CHART: what]` | produces a text-based visual card spec from data in the source (`stat-card` for one number, `table-card` for a small table, `checklist-card` for 3-5 points) so the user can render it in their preferred design tool | every value on the card is in the source; includes the source attribution line. No external image API is called |
 
 A command never edits the author's lines around it, never adds a new claim
 outside its slot, and never adds an opinion (`[MY TAKE]` rules apply,
@@ -34,8 +34,8 @@ outside its slot, and never adds an opinion (`[MY TAKE]` rules apply,
 ## Output
 
 The author's text with each command replaced, then a short list: what each
-command inserted and from where, any command left unresolved, and the
-suggested spelling fixes. Then the usual approval card.
+command inserted and from where, any command left unresolved, and any
+suggested spelling fixes. Presented as a draft for manual review.
 
 ## Hard rules
 

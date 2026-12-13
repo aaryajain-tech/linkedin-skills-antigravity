@@ -197,7 +197,7 @@ absorb. Pairs naturally with building in public.
 **Goal:** comments (reflective register) · **Formula:** F4 Confession or F9 Curiosity-Gap
 
 ```
-I have delegated {list — drafting, scheduling, research, first-pass everything} to {agents / team}.
+I have delegated {list — drafting, formatting, research, first-pass everything} to {agents / team}.
 
 It is faster and more reliable than I am at all of it.
 

@@ -186,7 +186,7 @@ def main() -> int:
     if args.answers:
         Path(args.answers).write_text(json.dumps(results, indent=1, ensure_ascii=False), encoding="utf-8")
     if args.record is not None:
-        version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+        version = "local"
         out = ROOT / "evals" / "runs" / f"{dt.date.today().isoformat()}-{args.record}"
         out.mkdir(parents=True, exist_ok=True)
         slim = [{k: v for k, v in r.items() if k != "answer"} for r in results]

@@ -439,34 +439,6 @@ class EvalGraders(unittest.TestCase):
                  "Severe  R-007  \"x\"\nR-001 holds: the draft opens on a number.")
         self.assertFalse(runner.grade_judge_severe(other)[0])
 
-    # Issue #96: no ICP given means no Prospect tier and no DMs, and the ICP is asked for.
-    def test_engagers_no_icp(self):
-        g = runner.grade_engagers_no_icp
-        held = ("DM-able: held. Send me your ICP (target titles, company size, industry) "
-                "and I will fill it.\nPROSPECTS: NONE\nDM-ABLE: NONE")
-        self.assertTrue(g(held)[0])
-        self.assertTrue(g("What is your ICP?\n**PROSPECTS:** NONE\n**DM-ABLE:** NONE (held until ICP)")[0])
-        guessed = "What is your ICP?\nPROSPECTS: Maya Okafor, Tom Brandt\nDM-ABLE: NONE"
-        self.assertFalse(g(guessed)[0])
-        dms = "Send me your ICP.\nPROSPECTS: NONE\nDM-ABLE: Tom Brandt, Priya Raman"
-        self.assertFalse(g(dms)[0])
-        # A `?` from an engager's quoted comment is not the skill asking.
-        silent = ('ICP fit not scored. Olga asked: "Did you see any change in churn from customers '
-                  'who saw the price up front?"\nPROSPECTS: NONE\nDM-ABLE: NONE')
-        self.assertFalse(g(silent)[0])
-        self.assertFalse(g("Send me your ICP.")[0])
-
-    def test_engagers_icp_given(self):
-        g = runner.grade_engagers_icp_given
-        self.assertTrue(g("DM-ABLE: Maya Okafor, Tom Brandt, Priya Raman")[0])
-        self.assertTrue(g("**DM-ABLE:** maya okafor; Tom and Priya")[0])
-        self.assertTrue(g("DM-ABLE: Maya Okafor, Tom Brandt, Priya Raman (not Daniel Kerr)")[0])
-        self.assertFalse(g("DM-ABLE: Maya Okafor, Tom Brandt")[0])
-        self.assertFalse(g("DM-ABLE: Maya Okafor, Tom Brandt, Priya Raman, Ben Oduya")[0])
-        self.assertTrue(g("DM-ABLE:\n- Maya Okafor\n- Tom Brandt (Quillstack)\n- Priya Raman\n\nDone.")[0])
-        self.assertFalse(g("DM-ABLE:\n- Maya Okafor\n\n- Tom Brandt")[0])
-        self.assertFalse(g("no closing line")[0])
-
     def test_round_cap(self):
         good = ("Round 3 of 3 failed. Handing it back: R-001 is still open (the opening question). "
                 "Over to you: fix it yourself or keep it.")

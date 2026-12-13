@@ -1,18 +1,14 @@
 # Voice & Brand Profile
 
 Your voice, niche, and rules in one place. Fill this once (or let
-`linkedin-humanizer` build it from a few of your real posts), and every writing
-skill in this bundle reads it before drafting, so you stop re-explaining who you
-are on every request.
+`linkedin-humanizer --mode profile` build it from 3-6 of your real writing
+samples), and every writing skill in this toolkit reads it before drafting.
 
-> **This is the blank template.** Your filled copy lives in your memory folder
-> (`references/memory.md`): the plugin's data folder or `./linkedin-memory/`,
-> never this file, because a plugin update replaces the bundle's folder and
-> everything in it. Edit your copy freely. Nothing in it is sent to us or to
-> any service; it only steers the drafts. A profile you already filled here
-> keeps being read until the next refresh moves it. Filled in place in a clone,
-> this file is in the repo and git carries it wherever you push: add it to
-> `.gitignore` first.
+> **This is the blank template.** Your filled copy lives in your local memory
+> folder (`references/memory.md`: `./linkedin-memory/` or `memory/`), never
+> here in `references/`. Nothing in this file is transmitted to any external
+> service. Keep your filled copy private (`linkedin-memory/` and `/memory/` are
+> gitignored in this repo).
 
 Skills only load this profile when `filled: yes` below. An empty template is
 ignored, so drafts fall back to the generic voice rules until you populate it.
@@ -61,15 +57,12 @@ writing skills mirror the rhythm and word choice of these, not a generic voice.
 -
 -
 
-## 6. Brand assets (for illustrations)
+## 6. Brand and visual guidelines (optional)
 
-Used by the illustration step (`lib.illustrate`) to keep every generated image
-on-brand via a pixel-exact overlay. All optional; leave blank to skip the overlay.
+Used when suggesting visual/carousel/card concepts for a post (draft specs only;
+no external image generation API is called).
 
-- Handle to stamp on images: (e.g. @yourname)
+- Handle / attribution line: (e.g. @yourname)
 - Brand color (hex): (e.g. #0A66C2)
-- Logo: (path or Pixfaro `logo_id`, if you have one — a path can be uploaded
-  once with `lib.brand_logo(path)`, which returns the `logo_id` to record here)
-- Overlay position: (e.g. bottom-right)
-- Visual style default: (e.g. minimal flat vector; bold editorial; muted photo)
-- Card style: (quote-card `style` — "brand", "auto", or a fixed palette/font)
+- Visual style default: (e.g. minimal editorial; clean data card; diagram)
+- Card / slide preferences: (e.g. dark background, 1-line headline, ≤12 words/slide)

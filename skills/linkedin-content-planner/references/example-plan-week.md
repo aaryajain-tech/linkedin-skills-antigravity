@@ -19,7 +19,7 @@ This is a filled-in plan the planner would emit for a real founder. Use it as th
 - **Pillar mix:** 40% Authority, 30% Narrative, 20% Community, 10% Product
 - **Posting days:** Mon-Fri (5 posts/week), 1 of which is a poll
 - **Voice samples:** 8 past posts, lowercase starts, `..` soft pauses, sentence fragments common
-- **Timezone:** schedule for US East morning (EU mid-day overlap)
+- **Timezone:** recommend times for US East morning (EU mid-day overlap)
 
 ---
 
