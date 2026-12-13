@@ -13,5 +13,6 @@ __all__ = [
     "lifecycle",
     "oauth",
     "publisher",
+    "scheduler",
     "token_manager",
 ]

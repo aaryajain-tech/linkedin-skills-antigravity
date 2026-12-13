@@ -37,8 +37,8 @@ This document tracks every phase, user decision, architectural rule, created/mod
 | Phase 1 | Completed | Draft-only AI content toolkit, 10 Antigravity skills, mandatory Humanizer + 9-point Audit, stdlib `lib/`, Git branch `feat/antigravity-linkedin-agent`, `Aarya's Updates.md` |
 | Phase 2 — Stage 1 | Approved & Complete | Isolated `.venv`, config validator, AES-256-GCM cipher, SQLite 7-table schema, lifecycle/approval/hash/duplicate-prevention service, Stage 1 offline tests |
 | Phase 2 — Stage 2 | Approved & Complete | Official LinkedIn OAuth 2.0 client, signed single-use CSRF state, `/v2/userinfo` identity verification, `introspectToken` scope verification, encrypted token lifecycle/refresh/disconnect, `UPDATE_PLAN.md`, mocked Stage 2 tests |
-| Phase 2 — Stage 3 | Complete (Pending Review) | Official LinkedIn Posts API (`POST /rest/posts`) client for personal profile text posts, configurable `LinkedIn-Version`, `urn:li:person:` validation, DB approval/hash gating, `x-restli-id` persistence, media-extensible payload structure, mocked Stage 3 tests |
-| Phase 2 — Stage 4 | Pending Approval | Publishing queue worker & APScheduler/cron backend in `Asia/Kolkata`, retry/rate-limit handling, hash re-verification, `AMBIGUOUS_TIMEOUT` recovery |
+| Phase 2 — Stage 3 | Approved & Complete | Official LinkedIn Posts API (`POST /rest/posts`) client for personal profile text posts, configurable `LinkedIn-Version`, `urn:li:person:` validation, DB approval/hash gating, `x-restli-id` persistence, media-extensible payload structure, mocked Stage 3 tests |
+| Phase 2 — Stage 4 | Complete (Pending Review) | Publishing scheduler (`app/scheduler.py`) in `Asia/Kolkata` -> UTC, atomic `BEGIN IMMEDIATE` claiming, 5 pre-attempt invariants, `429` `Retry-After` & bounded backoff, permanent 4xx separation, `AMBIGUOUS_TIMEOUT` + stale lock recovery, explicit reconciliation, mocked concurrency & failure tests |
 | Phase 2 — Stage 5 | Pending Approval | Authenticated Flask approval dashboard (draft diff, approve/reject/edit/cancel, IST scheduler UI, connection status, CSRF protection, `/healthz`) |
 | Phase 2 — Stage 6 | Pending Approval | Full setup guide, security documentation, end-to-end mocked Phase 2 integration test report |
 
@@ -97,7 +97,7 @@ This document tracks every phase, user decision, architectural rule, created/mod
 
 ---
 
-### Phase 2, Stage 3 — Official LinkedIn Personal-Profile Posts API Client (Implemented; Pending Review)
+### Phase 2, Stage 3 — Official LinkedIn Personal-Profile Posts API Client (Approved & Complete)
 - **What it means:** Implements a stateless, non-retrying LinkedIn REST Posts API client (`POST https://api.linkedin.com/rest/posts`) and a DB-gated publication bridge that strictly publishes only owner-approved, hash-verified personal-profile text posts.
 - **Files Created / Updated:**
   - `app/publisher.py`:
@@ -109,10 +109,25 @@ This document tracks every phase, user decision, architectural rule, created/mod
 
 ---
 
+### Phase 2, Stage 4 — Publishing Scheduler, Retry Controller & Recovery Engine (Implemented; Pending Review)
+- **What it means:** Separates backend scheduling, atomic job claiming, rate-limit backoff, crash recovery, and ambiguous-outcome reconciliation cleanly from the stateless Posts API client without trusting local idempotency keys for server deduplication.
+- **Files Created / Updated:**
+  - `app/scheduler.py`:
+    - `resolve_schedule_utc()`: Converts `Asia/Kolkata` (or other IANA zone) local timestamps to normalized UTC ISO-8601 while rejecting DST spring-forward nonexistent gaps and handling fall-back folds deterministically.
+    - `RetryPolicy`: Bounded exponential backoff (`base * 2^(attempt-1)` capped at `max_backoff_seconds`) and HTTP `429` `Retry-After` compliance.
+    - `PublishScheduler`:
+      - `recover_stale_locks()`: Converts expired `PUBLISHING` worker locks after restarts into `AMBIGUOUS_TIMEOUT` (`STALE_LOCK_RECOVERY`) rather than blindly resetting/resending uncertain attempts.
+      - `_claim_next_due_job()`: Atomically verifies all 5 invariants (queue eligibility, active non-AI `APPROVED` record, matching `current_version_id`, SHA-256 content hash match, no duplicate published/in-flight job) under SQLite `BEGIN IMMEDIATE` before claiming.
+      - `process_next_due_job()` / `run_pending()`: Verifies active personal token + `w_member_social`, executes a single `publish_text_post()` call, routes `429` & `500/502/503` to bounded retries, halts `LinkedInTimeoutError`, `LinkedInTransportError`, `HTTP 504`, and `2xx` missing-URN responses into `AMBIGUOUS_TIMEOUT`, and records permanent `4xx`/validation/reauth failures cleanly.
+      - `reconcile_ambiguous_job()`, `reschedule_job()`, `cancel_job()`: Require non-AI human actor and re-verify approvals/hashes so rescheduling/cancellation cannot bypass approval or cause duplicates.
+  - `app/__init__.py`: Exported `scheduler`.
+  - `tests_backend/test_stage4_scheduler.py`: Offline tests for concurrent workers, duplicate claims, `Asia/Kolkata` + DST gaps/folds, all 5 pre-attempt guards, `429` `Retry-After` + backoff cap, permanent 4xx, expired tokens, process restarts/stale locks, ambiguous outcomes, reconciliation, and cancellation/rescheduling.
+  - `UPDATE_PLAN.md`: Updated Stage 3 status and added Stage 4 record.
+
+---
+
 ### Upcoming Stages (Not Started — Awaiting Sequential Approval)
 
-- **Stage 4 — Backend Publishing Scheduler:**
-  - `app/scheduler.py` polling `publish_queue` using `Asia/Kolkata` schedule -> UTC execution, rate-limit backoff (`429` / `5xx`), expired token transitions, duplicate-publish locks, and audit trails.
 - **Stage 5 — Authenticated Approval Dashboard:**
   - `app/dashboard/` (Flask blueprints + Jinja templates + CSRF tokens + owner login): view drafts, compare versions side-by-side, inline edit (invalidating prior approvals), approve/reject, schedule in `Asia/Kolkata`, cancel queued jobs, view publish history & sanitized API errors, connect/disconnect personal LinkedIn account, and `/healthz`.
 - **Stage 6 — Documentation, Security Audit & End-to-End Integration Testing:**
