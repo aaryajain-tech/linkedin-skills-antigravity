@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% block title %}Draft #{{ draft.id }} — LinkedIn Approval Console{% endblock %}
+{% block content %}
+<div style="margin-bottom:0.75rem;">
+  <a href="{{ url_for('dashboard.overview') }}">&larr; Back to Overview</a>
+</div>
+
+<div class="card">
+  <div class="row-actions" style="justify-content: space-between;">
+    <div>
+      <h1 style="margin:0; font-size:1.3rem;">{{ draft.title or ('Draft #' ~ draft.id) }}</h1>
+      <div style="font-size:0.85rem; color: var(--muted);">
+        Topic: {{ draft.topic or '—' }} &middot; Audience: {{ draft.target_audience or '—' }} &middot; Source: {{ draft.source_skill }}
+      </div>
+    </div>
+    <div>
+      <span class="badge badge-{{ draft.current_state }}">{{ draft.current_state }}</span>
+      {% if latest_queue %}
+        <span class="badge badge-{{ latest_queue.status }}">Queue: {{ latest_queue.status }}</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if current_version %}
+  <div style="margin-top:0.9rem;">
+    <div style="font-size:0.84rem; color: var(--muted);">
+      Active Version: <strong>v{{ current_version.version_number }} ({{ current_version.stage }})</strong>
+      &middot; Created by: {{ current_version.created_by }} ({{ current_version.created_ist }})
+    </div>
+    <div class="mono" style="margin-top:0.2rem;">SHA-256: {{ current_version.content_hash }}</div>
+    <pre class="content-box">{{ current_version.content_text }}</pre>
+    {% if current_version.hook_text %}
+      <div style="font-size:0.85rem;"><strong>Hook:</strong> {{ current_version.hook_text }}</div>
+    {% endif %}
+    {% if current_version.cta_text %}
+      <div style="font-size:0.85rem;"><strong>CTA:</strong> {{ current_version.cta_text }}</div>
+    {% endif %}
+    {% if current_version.hashtags %}
+      <div style="font-size:0.85rem;"><strong>Hashtags:</strong> {{ current_version.hashtags | join(' ') }}</div>
+    {% endif %}
+    {% if current_version.audit_report %}
+      <div style="font-size:0.85rem; margin-top:0.35rem; color: var(--muted);">
+        <strong>Quality Audit:</strong> {{ current_version.audit_report }}
+      </div>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% if active_approval %}
+<div class="card" style="border-color:#b5e3c7;">
+  <strong>Active Owner Approval:</strong> Approved by {{ active_approval.decided_by }} at {{ active_approval.decided_ist }}
+  <div class="mono">Approved SHA-256: {{ active_approval.approved_content_hash }}</div>
+  {% if active_approval.decision_note %}
+  <div style="font-size:0.85rem; margin-top:0.25rem;">Note: {{ active_approval.decision_note }}</div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if draft.current_state in ('PENDING_APPROVAL', 'QUALITY_CHECKED', 'EDITED') and current_version %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Owner Decision</h2>
+  <form method="post" action="{{ url_for('dashboard.approve_draft', draft_id=draft.id) }}" style="margin-bottom:0.85rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="expected_content_hash" value="{{ current_version.content_hash }}">
+    <label for="approve_note">Approval Note (optional)</label>
+    <input id="approve_note" name="decision_note" type="text" placeholder="Verified authentic voice and accuracy">
+    <button type="submit" class="btn">Approve Current Version</button>
+  </form>
+  <form method="post" action="{{ url_for('dashboard.reject_draft', draft_id=draft.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="reject_note">Rejection Reason</label>
+    <input id="reject_note" name="decision_note" type="text" placeholder="Explain what needs revision">
+    <button type="submit" class="btn btn-danger">Reject Draft</button>
+  </form>
+</div>
+{% endif %}
+
+{% if draft.current_state == 'APPROVED' %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Schedule Approved Post ({{ app_timezone }})</h2>
+  <form method="post" action="{{ url_for('dashboard.schedule_draft', draft_id=draft.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="scheduled_for_local">Publication Date &amp; Time ({{ app_timezone }}, ISO or YYYY-MM-DDTHH:MM)</label>
+    <input id="scheduled_for_local" name="scheduled_for_local" type="datetime-local" required>
+    <button type="submit" class="btn">Queue for Scheduled Publishing</button>
+  </form>
+</div>
+{% endif %}
+
+{% if latest_queue %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Publishing Queue (#{{ latest_queue.id }})</h2>
+  <div>Status: <span class="badge badge-{{ latest_queue.status }}">{{ latest_queue.status }}</span></div>
+  <div style="font-size:0.88rem; margin-top:0.35rem;">
+    Scheduled ({{ app_timezone }}): <strong>{{ latest_queue.scheduled_ist }}</strong>
+    &middot; UTC: <span class="mono">{{ latest_queue.scheduled_for_utc }}</span>
+  </div>
+  {% if latest_queue.linkedin_post_urn %}
+    <div class="mono" style="margin-top:0.3rem;">Published URN: {{ latest_queue.linkedin_post_urn }}</div>
+  {% endif %}
+  {% if latest_queue.last_error %}
+    <div style="color: var(--err-fg); font-size:0.88rem; margin-top:0.35rem;">Last Error: {{ latest_queue.last_error }}</div>
+  {% endif %}
+
+  {% if latest_queue.status == 'QUEUED' %}
+  <hr style="border:none; border-top:1px solid var(--border); margin:0.9rem 0;">
+  <form method="post" action="{{ url_for('dashboard.reschedule_queue', queue_id=latest_queue.id) }}" style="margin-bottom:0.75rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="resched_dt">Reschedule ({{ app_timezone }})</label>
+    <input id="resched_dt" name="scheduled_for_local" type="datetime-local" required>
+    <button type="submit" class="btn btn-secondary">Update Schedule</button>
+  </form>
+  <form method="post" action="{{ url_for('dashboard.cancel_queue', queue_id=latest_queue.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="cancel_reason">Cancellation Reason</label>
+    <input id="cancel_reason" name="reason" type="text" value="Cancelled by owner">
+    <button type="submit" class="btn btn-danger">Cancel Queued Post</button>
+  </form>
+  {% elif latest_queue.status == 'AMBIGUOUS_TIMEOUT' %}
+  <div style="margin-top:0.75rem;">
+    <a href="{{ url_for('dashboard.ambiguous_queue') }}" class="btn btn-danger">Review &amp; Reconcile Ambiguous Outcome</a>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if draft.current_state != 'PUBLISHED' and (not latest_queue or latest_queue.status not in ('PUBLISHING', 'AMBIGUOUS_TIMEOUT')) %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Edit Content</h2>
+  <p style="font-size:0.85rem; color: var(--muted);">
+    Editing creates a new version, recalculates SHA-256, invalidates any prior approval, and cancels queued jobs.
+  </p>
+  <form method="post" action="{{ url_for('dashboard.edit_draft', draft_id=draft.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="edit_text">Post Content</label>
+    <textarea id="edit_text" name="content_text" required>{{ current_version.content_text if current_version else '' }}</textarea>
+    <button type="submit" class="btn btn-secondary">Save New Edited Version</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Version Comparison &amp; History</h2>
+  {% if versions|length > 1 %}
+  <form method="get" action="{{ url_for('dashboard.draft_detail', draft_id=draft.id) }}" class="row-actions" style="margin-bottom:0.75rem;">
+    <div>
+      <label for="v1">Compare v1</label>
+      <select id="v1" name="v1">
+        {% for v in versions %}
+        <option value="{{ v.version_number }}" {{ 'selected' if compare_v1 and v.version_number == compare_v1.version_number else '' }}>
+          v{{ v.version_number }} ({{ v.stage }})
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label for="v2">vs v2</label>
+      <select id="v2" name="v2">
+        {% for v in versions %}
+        <option value="{{ v.version_number }}" {{ 'selected' if compare_v2 and v.version_number == compare_v2.version_number else '' }}>
+          v{{ v.version_number }} ({{ v.stage }})
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="btn btn-secondary">Compare</button>
+  </form>
+  {% endif %}
+
+  {% if diff_rows %}
+  <div style="border:1px solid var(--border); border-radius:8px; overflow:hidden; margin-bottom:1rem;">
+    {% for row in diff_rows %}
+      <div class="diff-line diff-{{ row.kind }}">{{ row.marker }} {{ row.text }}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Version</th>
+          <th>Stage</th>
+          <th>Created By</th>
+          <th>Created ({{ app_timezone }})</th>
+          <th>SHA-256</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in versions %}
+        <tr>
+          <td>v{{ v.version_number }}</td>
+          <td><span class="badge">{{ v.stage }}</span></td>
+          <td>{{ v.created_by }}</td>
+          <td>{{ v.created_ist }}</td>
+          <td class="mono">{{ v.content_hash[:16] }}...</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

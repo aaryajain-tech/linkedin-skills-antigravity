@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Drafts & Queue — LinkedIn Approval Console{% endblock %}
+{% block content %}
+<h1 style="margin-top:0; font-size: 1.3rem;">Content Lifecycle Overview</h1>
+
+<div class="grid-cards">
+  {% for key, label, _ in buckets %}
+  <a href="{{ url_for('dashboard.overview', bucket=key) }}" class="stat-card {{ 'active' if bucket == key else '' }}">
+    <div class="stat-num">{{ counts.get(key, 0) }}</div>
+    <div class="stat-label">{{ label }}</div>
+  </a>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size: 1.05rem;">
+    {% for key, label, _ in buckets %}{% if key == bucket %}{{ label }}{% endif %}{% endfor %}
+  </h2>
+  {% if drafts %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Title &amp; Preview</th>
+          <th>Draft State</th>
+          <th>Queue</th>
+          <th>Schedule ({{ app_timezone }} / UTC)</th>
+          <th>Updated ({{ app_timezone }})</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in drafts %}
+        <tr>
+          <td>#{{ item.id }}</td>
+          <td>
+            <a href="{{ url_for('dashboard.draft_detail', draft_id=item.id) }}">
+              <strong>{{ item.title or ('Draft #' ~ item.id) }}</strong>
+            </a>
+            {% if item.version_number %}
+              <span class="badge">v{{ item.version_number }} ({{ item.version_stage }})</span>
+            {% endif %}
+            <div style="font-size:0.84rem; color: var(--muted); margin-top:0.25rem;">{{ item.preview_text }}</div>
+            {% if item.linkedin_post_urn %}
+              <div class="mono" style="margin-top:0.2rem;">URN: {{ item.linkedin_post_urn }}</div>
+            {% endif %}
+            {% if item.last_error %}
+              <div style="font-size:0.8rem; color: var(--err-fg); margin-top:0.2rem;">{{ item.last_error }}</div>
+            {% endif %}
+          </td>
+          <td><span class="badge badge-{{ item.current_state }}">{{ item.current_state }}</span></td>
+          <td>
+            {% if item.queue_status %}
+              <span class="badge badge-{{ item.queue_status }}">{{ item.queue_status }}</span>
+            {% else %}
+              <span style="color: var(--muted);">—</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if item.scheduled_for_utc %}
+              <div>{{ item.scheduled_ist }}</div>
+              <div class="mono" style="color: var(--muted);">{{ item.scheduled_for_utc }}</div>
+            {% else %}
+              <span style="color: var(--muted);">Not scheduled</span>
+            {% endif %}
+          </td>
+          <td>{{ item.updated_ist }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No drafts in this view.</p>
+  {% endif %}
+</div>
+{% endblock %}

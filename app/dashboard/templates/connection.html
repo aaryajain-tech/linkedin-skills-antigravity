@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}LinkedIn Connection — LinkedIn Approval Console{% endblock %}
+{% block content %}
+<h1 style="margin-top:0; font-size: 1.3rem;">Personal LinkedIn Account Connection</h1>
+
+<div class="card">
+  <div class="row-actions" style="justify-content: space-between;">
+    <div>
+      <strong>Status:</strong>
+      <span class="badge badge-{{ status.status }}">{{ status.status }}</span>
+    </div>
+    <div>
+      <strong>Publishing Permission (w_member_social):</strong>
+      <span class="badge {{ 'badge-APPROVED' if status.permissions_verified else 'badge-FAILED' }}">
+        {{ 'Verified' if status.permissions_verified else 'Not Verified' }}
+      </span>
+    </div>
+  </div>
+
+  <div style="margin-top:0.9rem; font-size:0.9rem;">
+    <div><strong>Profile Name:</strong> {{ status.display_name or '—' }}</div>
+    <div><strong>Personal Author URN:</strong> <span class="mono">{{ status.member_urn or '—' }}</span></div>
+    <div><strong>Granted Scopes:</strong> <span class="mono">{{ status.granted_scopes | join(', ') if status.granted_scopes else '—' }}</span></div>
+    <div><strong>Refresh Token Granted:</strong> {{ 'Yes' if status.refresh_token_supported else 'No (reauthorization required on expiry)' }}</div>
+    <div><strong>Access Token Expires (UTC):</strong> <span class="mono">{{ status.access_token_expires_at or '—' }}</span></div>
+    <div><strong>Updated (UTC):</strong> <span class="mono">{{ status.updated_at or '—' }}</span></div>
+  </div>
+
+  <div class="row-actions" style="margin-top:1.1rem;">
+    <form method="post" action="{{ url_for('dashboard.linkedin_connect') }}" style="margin:0;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn">Connect / Reauthorize Personal LinkedIn Account</button>
+    </form>
+    {% if status.status != 'DISCONNECTED' %}
+    <form method="post" action="{{ url_for('dashboard.linkedin_disconnect') }}" style="margin:0;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger">Disconnect &amp; Wipe Local Credentials</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

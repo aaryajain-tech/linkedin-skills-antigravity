@@ -1,0 +1,526 @@
+"""Authenticated private Flask approval dashboard package (Stage 5)."""
+from __future__ import annotations
+
+import secrets
+from typing import Any, Optional
+
+from flask import (
+    Blueprint,
+    Flask,
+    abort,
+    flash,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
+
+from ..config import BackendConfig
+from ..db import Database
+from ..lifecycle import LifecycleError, PostLifecycleService, compute_content_hash
+from ..oauth import LinkedInOAuthClient, OAuthError
+from ..publisher import LinkedInPostsClient
+from ..scheduler import PublishScheduler, ScheduleValidationError, SchedulerError, resolve_schedule_utc
+from ..token_manager import TokenManager
+from .queries import BUCKET_DEFINITIONS, DashboardQueries
+from .security import (
+    LoginThrottle,
+    SESSION_COOKIE_NAME,
+    ServerSessionManager,
+    apply_security_headers,
+    require_owner_session,
+)
+
+_SPOOFABLE_ACTOR_FIELDS = ("actor", "decided_by", "approved_by", "edited_by", "user")
+
+
+def _detect_spoofed_actor_fields(db: Database, *, actual_user: str, endpoint: str) -> None:
+    """Log if a client attempted to supply an untrusted actor/decided_by override."""
+    payload = request.get_json(silent=True)
+    found: list[str] = []
+    for key in _SPOOFABLE_ACTOR_FIELDS:
+        if key in request.form or (isinstance(payload, dict) and key in payload):
+            found.append(key)
+    if found:
+        with db.transaction() as conn:
+            db.write_audit(
+                conn,
+                event_type="security.spoofed_actor_ignored",
+                actor=actual_user,
+                entity_type="http_request",
+                entity_id=endpoint,
+                details={"ignored_fields": found},
+            )
+
+
+def _client_ip() -> str:
+    return (request.remote_addr or "127.0.0.1").strip()
+
+
+def _request_value(key: str, default: str = "") -> str:
+    if key in request.form:
+        return str(request.form.get(key) or "")
+    body = request.get_json(silent=True)
+    if isinstance(body, dict) and key in body and body[key] is not None:
+        return str(body[key])
+    return default
+
+
+def create_app(
+    config: BackendConfig,
+    *,
+    db: Optional[Database] = None,
+    oauth_client: Optional[LinkedInOAuthClient] = None,
+    token_manager: Optional[TokenManager] = None,
+    posts_client: Optional[LinkedInPostsClient] = None,
+    scheduler: Optional[PublishScheduler] = None,
+    session_manager: Optional[ServerSessionManager] = None,
+    login_throttle: Optional[LoginThrottle] = None,
+    force_secure_cookies: Optional[bool] = None,
+) -> Flask:
+    """Application factory for the owner-only Flask approval dashboard."""
+    database = db or Database(config.sqlite_db_path)
+    database.initialize()
+
+    lifecycle = PostLifecycleService(database)
+    oauth = oauth_client or LinkedInOAuthClient(config, database)
+    tok_mgr = token_manager or TokenManager(config, database, oauth_client=oauth)
+    client = posts_client or LinkedInPostsClient(config)
+    sched = scheduler or PublishScheduler(
+        config=config,
+        db=database,
+        token_manager=tok_mgr,
+        posts_client=client,
+        lifecycle=lifecycle,
+    )
+    sess_mgr = session_manager or ServerSessionManager(
+        config, database, force_secure_cookies=force_secure_cookies
+    )
+    throttle = login_throttle or LoginThrottle()
+    queries = DashboardQueries(database, tz_name=config.app_timezone)
+
+    app = Flask(__name__, template_folder="templates")
+    # Set only ephemeral runtime secret for flash cookies; primary auth uses ServerSessionManager.
+    app.config["SECRET_KEY"] = config.dashboard_secret_key or secrets.token_hex(32)
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = sess_mgr.secure_cookies
+    app.config["MAX_CONTENT_LENGTH"] = 256 * 1024  # 256 KB strict cap for text dashboard requests
+
+    app.extensions["dashboard_deps"] = {
+        "config": config,
+        "db": database,
+        "lifecycle": lifecycle,
+        "oauth_client": oauth,
+        "token_manager": tok_mgr,
+        "posts_client": client,
+        "scheduler": sched,
+        "session_manager": sess_mgr,
+        "login_throttle": throttle,
+        "queries": queries,
+    }
+
+    owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
+    bp = Blueprint("dashboard", __name__)
+
+    @app.after_request
+    def _security_headers(response):
+        return apply_security_headers(response)
+
+    @bp.context_processor
+    def _inject_shell_context() -> dict[str, Any]:
+        sess = getattr(g, "auth_session", None)
+        conn_status = tok_mgr.get_connection_status() if sess is not None else None
+        counts = queries.get_bucket_counts() if sess is not None else None
+        return {
+            "current_user": sess.username if sess is not None else None,
+            "csrf_token": sess.csrf_token if sess is not None else "",
+            "app_timezone": config.app_timezone,
+            "conn_status": conn_status,
+            "nav_counts": counts,
+        }
+
+    # ------------------------------------------------------------------
+    # Minimal public liveness endpoint (exposes zero secrets/internal info)
+    # ------------------------------------------------------------------
+    @bp.route("/healthz", methods=["GET"])
+    def healthz():
+        try:
+            with database.read() as conn:
+                conn.execute("SELECT 1").fetchone()
+            return jsonify({"status": "ok"}), 200
+        except Exception:
+            return jsonify({"status": "unavailable"}), 503
+
+    # ------------------------------------------------------------------
+    # Authentication (owner-only; no public registration)
+    # ------------------------------------------------------------------
+    @bp.route("/login", methods=["GET", "POST"])
+    def login():
+        existing = sess_mgr.resolve_session(request.cookies.get(SESSION_COOKIE_NAME))
+        if existing is not None and request.method == "GET":
+            return redirect(url_for("dashboard.overview"))
+
+        if request.method == "GET":
+            return render_template(
+                "login.html",
+                login_csrf=sess_mgr.issue_login_csrf_token(),
+                error_msg="",
+            )
+
+        login_csrf = _request_value("login_csrf")
+        if not sess_mgr.verify_login_csrf_token(login_csrf):
+            with database.transaction() as conn:
+                database.write_audit(
+                    conn,
+                    event_type="security.login_csrf_rejected",
+                    actor="anonymous",
+                    entity_type="http_request",
+                    entity_id="/login",
+                    details={"client_ip": _client_ip()},
+                )
+            abort(403, description="Invalid or expired login security token.")
+
+        username = _request_value("username").strip()
+        password = _request_value("password")
+        ip = _client_ip()
+
+        allowed, retry_wait = throttle.check_allowed(ip, username)
+        if not allowed:
+            with database.transaction() as conn:
+                database.write_audit(
+                    conn,
+                    event_type="auth.login_throttled",
+                    actor=username or "anonymous",
+                    entity_type="auth",
+                    entity_id=ip,
+                    details={"retry_after_seconds": retry_wait},
+                )
+            resp = app.make_response(
+                render_template(
+                    "login.html",
+                    login_csrf=sess_mgr.issue_login_csrf_token(),
+                    error_msg=f"Too many failed login attempts. Try again in {retry_wait} seconds.",
+                )
+            )
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_wait)
+            return resp
+
+        if not sess_mgr.verify_owner_password(username, password):
+            locked_now, lock_secs = throttle.record_failure(ip, username)
+            with database.transaction() as conn:
+                database.write_audit(
+                    conn,
+                    event_type="auth.login_failed",
+                    actor=username or "anonymous",
+                    entity_type="auth",
+                    entity_id=ip,
+                    details={"locked": locked_now},
+                )
+            resp = app.make_response(
+                render_template(
+                    "login.html",
+                    login_csrf=sess_mgr.issue_login_csrf_token(),
+                    error_msg=(
+                        f"Too many failed login attempts. Try again in {lock_secs} seconds."
+                        if locked_now
+                        else "Invalid username or password."
+                    ),
+                )
+            )
+            resp.status_code = 429 if locked_now else 401
+            if locked_now:
+                resp.headers["Retry-After"] = str(lock_secs)
+            return resp
+
+        throttle.record_success(ip, username)
+        new_sid, _ = sess_mgr.create_session(
+            config.dashboard_admin_user,
+            previous_sid=request.cookies.get(SESSION_COOKIE_NAME),
+            client_ip=ip,
+        )
+        resp = redirect(url_for("dashboard.overview"))
+        sess_mgr.set_session_cookie(resp, new_sid)
+        return resp
+
+    @bp.route("/logout", methods=["POST"])
+    @owner_required
+    def logout():
+        sess_mgr.invalidate_session(
+            request.cookies.get(SESSION_COOKIE_NAME),
+            reason="owner_logout",
+            actor=g.authenticated_user,
+        )
+        resp = redirect(url_for("dashboard.login"))
+        sess_mgr.clear_session_cookie(resp)
+        return resp
+
+    # ------------------------------------------------------------------
+    # Dashboard Views
+    # ------------------------------------------------------------------
+    @bp.route("/", methods=["GET"])
+    @owner_required
+    def overview():
+        bucket = (request.args.get("bucket") or "all").strip().lower()
+        valid_keys = {b[0] for b in BUCKET_DEFINITIONS}
+        if bucket not in valid_keys:
+            bucket = "all"
+        drafts = queries.list_drafts(bucket=bucket)
+        counts = queries.get_bucket_counts()
+        return render_template(
+            "overview.html",
+            bucket=bucket,
+            buckets=BUCKET_DEFINITIONS,
+            counts=counts,
+            drafts=drafts,
+        )
+
+    @bp.route("/drafts/<int:draft_id>", methods=["GET"])
+    @owner_required
+    def draft_detail(draft_id: int):
+        v1 = request.args.get("v1", type=int)
+        v2 = request.args.get("v2", type=int)
+        detail = queries.get_draft_detail(draft_id, compare_v1=v1, compare_v2=v2)
+        if detail is None:
+            abort(404)
+        return render_template("draft_detail.html", **detail)
+
+    @bp.route("/ambiguous", methods=["GET"])
+    @owner_required
+    def ambiguous_queue():
+        items = queries.list_ambiguous_outcomes()
+        return render_template("ambiguous.html", items=items)
+
+    @bp.route("/history", methods=["GET"])
+    @owner_required
+    def history():
+        data = queries.get_publishing_history_and_audit(limit=100)
+        return render_template("history.html", **data)
+
+    @bp.route("/connection", methods=["GET"])
+    @owner_required
+    def connection():
+        status = tok_mgr.get_connection_status()
+        return render_template("connection.html", status=status)
+
+    # ------------------------------------------------------------------
+    # Protected State-Changing Draft & Queue Actions (Session-Derived Actor)
+    # ------------------------------------------------------------------
+    @bp.route("/drafts/<int:draft_id>/edit", methods=["POST"])
+    @owner_required
+    def edit_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+
+        new_text = _request_value("content_text")
+        hook_text = request.form.get("hook_text") if "hook_text" in request.form else None
+        cta_text = request.form.get("cta_text") if "cta_text" in request.form else None
+
+        try:
+            res = lifecycle.edit_draft(
+                draft_id=draft_id,
+                new_content_text=new_text,
+                edited_by=owner,
+                hook_text=hook_text,
+                cta_text=cta_text,
+            )
+            flash(
+                f"Saved new edited version (hash {res['content_hash'][:12]}...). "
+                f"Invalidated {res['invalidated_approvals']} approval(s) and cancelled {res['cancelled_queue_items']} queued job(s).",
+                "success",
+            )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/approve", methods=["POST"])
+    @owner_required
+    def approve_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+
+        note = _request_value("decision_note")
+        expected_hash = _request_value("expected_content_hash").strip()
+
+        detail = queries.get_draft_detail(draft_id)
+        if detail is None or detail["current_version"] is None:
+            abort(404)
+
+        current_ver = detail["current_version"]
+        recomputed = compute_content_hash(current_ver["content_text"])
+        if recomputed != current_ver["content_hash"]:
+            flash("Content SHA-256 verification failed against stored version.", "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+        if expected_hash and expected_hash != recomputed:
+            flash("Draft changed since page load (hash mismatch). Refresh and review again.", "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 409
+
+        try:
+            lifecycle.approve_draft(draft_id=draft_id, decided_by=owner, note=note)
+            flash(f"Draft approved by {owner} (SHA-256 {recomputed[:12]}...).", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/reject", methods=["POST"])
+    @owner_required
+    def reject_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        note = _request_value("decision_note")
+
+        try:
+            lifecycle.reject_draft(draft_id=draft_id, decided_by=owner, note=note)
+            flash("Draft rejected and any active approval/queued jobs cleared.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/schedule", methods=["POST"])
+    @owner_required
+    def schedule_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        scheduled_local = _request_value("scheduled_for_local").strip()
+
+        try:
+            resolve_schedule_utc(scheduled_local, config.app_timezone)
+            res = lifecycle.queue_approved_post(
+                draft_id=draft_id,
+                scheduled_for_local=scheduled_local,
+                scheduled_timezone=config.app_timezone,
+                actor=owner,
+            )
+            flash(
+                f"Queued for publication in {config.app_timezone} (UTC {res['scheduled_for_utc']}).",
+                "success",
+            )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except (ScheduleValidationError, LifecycleError) as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/queue/<int:queue_id>/reschedule", methods=["POST"])
+    @owner_required
+    def reschedule_queue(queue_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        scheduled_local = _request_value("scheduled_for_local").strip()
+
+        try:
+            res = sched.reschedule_job(
+                queue_id=queue_id,
+                scheduled_for_local=scheduled_local,
+                scheduled_timezone=config.app_timezone,
+                actor=owner,
+            )
+            flash(f"Rescheduled queue #{queue_id} (UTC {res['scheduled_for_utc']}).", "success")
+            return redirect(request.referrer or url_for("dashboard.overview", bucket="scheduled"))
+        except (ScheduleValidationError, SchedulerError) as exc:
+            flash(str(exc), "error")
+            return redirect(request.referrer or url_for("dashboard.overview", bucket="scheduled")), 400
+
+    @bp.route("/queue/<int:queue_id>/cancel", methods=["POST"])
+    @owner_required
+    def cancel_queue(queue_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        reason = _request_value("reason", "Cancelled by owner from dashboard")
+
+        try:
+            sched.cancel_job(queue_id=queue_id, actor=owner, reason=reason)
+            flash(f"Cancelled queued post #{queue_id}.", "success")
+            return redirect(request.referrer or url_for("dashboard.overview"))
+        except (SchedulerError, LifecycleError) as exc:
+            flash(str(exc), "error")
+            return redirect(request.referrer or url_for("dashboard.overview")), 400
+
+    @bp.route("/queue/<int:queue_id>/reconcile", methods=["POST"])
+    @owner_required
+    def reconcile_queue(queue_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+
+        confirmed = _request_value("confirm_reconcile").strip().lower() == "yes"
+        outcome = _request_value("outcome").strip().upper()
+        urn = _request_value("linkedin_post_urn").strip()
+        note = _request_value("note").strip()
+
+        if not confirmed:
+            flash("Explicit reconciliation confirmation is required.", "error")
+            return redirect(url_for("dashboard.ambiguous_queue")), 400
+
+        try:
+            res = sched.reconcile_ambiguous_job(
+                queue_id=queue_id,
+                outcome=outcome,
+                actor=owner,
+                linkedin_post_urn=urn or None,
+                note=note,
+            )
+            flash(f"Queue #{queue_id} reconciled as {res['status']} by {owner}.", "success")
+            return redirect(url_for("dashboard.ambiguous_queue"))
+        except SchedulerError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.ambiguous_queue")), 400
+
+    # ------------------------------------------------------------------
+    # LinkedIn Personal Account OAuth Connect / Callback / Disconnect
+    # ------------------------------------------------------------------
+    @bp.route("/linkedin/connect", methods=["POST"])
+    @owner_required
+    def linkedin_connect():
+        try:
+            auth_url, _ = oauth.build_authorization_url()
+            return redirect(auth_url)
+        except Exception as exc:
+            flash(f"Could not initiate LinkedIn OAuth: {exc}", "error")
+            return redirect(url_for("dashboard.connection")), 400
+
+    @bp.route("/auth/linkedin/callback", methods=["GET"])
+    @owner_required
+    def linkedin_callback():
+        owner = g.authenticated_user
+        try:
+            status = tok_mgr.connect_from_callback(request.args, actor=owner)
+            if status.get("permissions_verified"):
+                flash("Personal LinkedIn account connected and publishing permission verified.", "success")
+            else:
+                flash(
+                    "LinkedIn profile connected, but w_member_social permission was NOT granted. Publishing remains blocked.",
+                    "error",
+                )
+            return redirect(url_for("dashboard.connection"))
+        except OAuthError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.connection")), 400
+
+    @bp.route("/linkedin/disconnect", methods=["POST"])
+    @owner_required
+    def linkedin_disconnect():
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        tok_mgr.disconnect(actor=owner)
+        flash("Disconnected personal LinkedIn account and wiped local encrypted credentials.", "success")
+        return redirect(url_for("dashboard.connection"))
+
+    # ------------------------------------------------------------------
+    # Safe minimal HTTP error handlers
+    # ------------------------------------------------------------------
+    @app.errorhandler(403)
+    def _forbidden(_err):
+        return render_template("error.html", code=403, title="Forbidden", message="Access or security verification denied."), 403
+
+    @app.errorhandler(404)
+    def _not_found(_err):
+        return render_template("error.html", code=404, title="Not Found", message="The requested resource does not exist."), 404
+
+    app.register_blueprint(bp)
+    return app

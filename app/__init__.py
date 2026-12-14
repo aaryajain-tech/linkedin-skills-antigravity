@@ -9,10 +9,13 @@ from __future__ import annotations
 __all__ = [
     "config",
     "crypto",
+    "dashboard",
     "db",
     "lifecycle",
     "oauth",
     "publisher",
     "scheduler",
+    "scheduler_cli",
     "token_manager",
+    "wsgi",
 ]

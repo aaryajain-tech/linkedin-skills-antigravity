@@ -38,9 +38,9 @@ This document tracks every phase, user decision, architectural rule, created/mod
 | Phase 2 — Stage 1 | Approved & Complete | Isolated `.venv`, config validator, AES-256-GCM cipher, SQLite 7-table schema, lifecycle/approval/hash/duplicate-prevention service, Stage 1 offline tests |
 | Phase 2 — Stage 2 | Approved & Complete | Official LinkedIn OAuth 2.0 client, signed single-use CSRF state, `/v2/userinfo` identity verification, `introspectToken` scope verification, encrypted token lifecycle/refresh/disconnect, `UPDATE_PLAN.md`, mocked Stage 2 tests |
 | Phase 2 — Stage 3 | Approved & Complete | Official LinkedIn Posts API (`POST /rest/posts`) client for personal profile text posts, configurable `LinkedIn-Version`, `urn:li:person:` validation, DB approval/hash gating, `x-restli-id` persistence, media-extensible payload structure, mocked Stage 3 tests |
-| Phase 2 — Stage 4 | Complete (Pending Review) | Publishing scheduler (`app/scheduler.py`) in `Asia/Kolkata` -> UTC, atomic `BEGIN IMMEDIATE` claiming, 5 pre-attempt invariants, `429` `Retry-After` & bounded backoff, permanent 4xx separation, `AMBIGUOUS_TIMEOUT` + stale lock recovery, explicit reconciliation, mocked concurrency & failure tests |
-| Phase 2 — Stage 5 | Pending Approval | Authenticated Flask approval dashboard (draft diff, approve/reject/edit/cancel, IST scheduler UI, connection status, CSRF protection, `/healthz`) |
-| Phase 2 — Stage 6 | Pending Approval | Full setup guide, security documentation, end-to-end mocked Phase 2 integration test report |
+| Phase 2 — Stage 4 | Approved & Complete | Publishing scheduler (`app/scheduler.py`) in `Asia/Kolkata` -> UTC, atomic `BEGIN IMMEDIATE` claiming, 5 pre-attempt invariants, `429` `Retry-After` & bounded backoff, permanent 4xx separation, `AMBIGUOUS_TIMEOUT` on `500/502/503/504`/timeouts/stale locks, explicit reconciliation, mocked concurrency & failure tests |
+| Phase 2 — Stage 5 | Approved & Complete | Authenticated private Flask dashboard (`app/dashboard/`): owner login + scrypt/werkzeug password check + login throttling, persistent server-side sessions with rotation/logout invalidation, `HttpOnly`/`SameSite`/`Secure` cookies, CSRF protection, session-derived actors only, version diff + edit invalidation, approve/reject/schedule (`Asia/Kolkata`)/cancel, `AMBIGUOUS_TIMEOUT` reconciliation UI, safe LinkedIn OAuth status/connect/disconnect, `/healthz`, mocked Stage 5 tests |
+| Phase 2 — Stage 6 | Complete (Pending Final Review) | Separated scheduler CLI (`app/scheduler_cli.py`), single-process WSGI entrypoint (`app/wsgi.py`), `docs/SETUP.md` & `docs/SECURITY.md`, restart-safe session architecture review, mocked Stage 6 CLI/WSGI/E2E tests |
 
 ---
 
@@ -109,7 +109,7 @@ This document tracks every phase, user decision, architectural rule, created/mod
 
 ---
 
-### Phase 2, Stage 4 — Publishing Scheduler, Retry Controller & Recovery Engine (Implemented; Pending Review)
+### Phase 2, Stage 4 — Publishing Scheduler, Retry Controller & Recovery Engine (Approved & Complete)
 - **What it means:** Separates backend scheduling, atomic job claiming, rate-limit backoff, crash recovery, and ambiguous-outcome reconciliation cleanly from the stateless Posts API client without trusting local idempotency keys for server deduplication.
 - **Files Created / Updated:**
   - `app/scheduler.py`:
@@ -118,17 +118,34 @@ This document tracks every phase, user decision, architectural rule, created/mod
     - `PublishScheduler`:
       - `recover_stale_locks()`: Converts expired `PUBLISHING` worker locks after restarts into `AMBIGUOUS_TIMEOUT` (`STALE_LOCK_RECOVERY`) rather than blindly resetting/resending uncertain attempts.
       - `_claim_next_due_job()`: Atomically verifies all 5 invariants (queue eligibility, active non-AI `APPROVED` record, matching `current_version_id`, SHA-256 content hash match, no duplicate published/in-flight job) under SQLite `BEGIN IMMEDIATE` before claiming.
-      - `process_next_due_job()` / `run_pending()`: Verifies active personal token + `w_member_social`, executes a single `publish_text_post()` call, routes `429` & `500/502/503` to bounded retries, halts `LinkedInTimeoutError`, `LinkedInTransportError`, `HTTP 504`, and `2xx` missing-URN responses into `AMBIGUOUS_TIMEOUT`, and records permanent `4xx`/validation/reauth failures cleanly.
+      - `process_next_due_job()` / `run_pending()`: Verifies active personal token + `w_member_social`, executes a single `publish_text_post()` call, routes `429` rate limits to bounded backoff retries (`Retry-After` respected), halts `500`/`502`/`503`/`504`, `LinkedInTimeoutError`, `LinkedInTransportError`, and `2xx` missing-URN responses into `AMBIGUOUS_TIMEOUT` (never risking duplicate POSTs), and records permanent `4xx`/validation/reauth failures cleanly.
       - `reconcile_ambiguous_job()`, `reschedule_job()`, `cancel_job()`: Require non-AI human actor and re-verify approvals/hashes so rescheduling/cancellation cannot bypass approval or cause duplicates.
   - `app/__init__.py`: Exported `scheduler`.
-  - `tests_backend/test_stage4_scheduler.py`: Offline tests for concurrent workers, duplicate claims, `Asia/Kolkata` + DST gaps/folds, all 5 pre-attempt guards, `429` `Retry-After` + backoff cap, permanent 4xx, expired tokens, process restarts/stale locks, ambiguous outcomes, reconciliation, and cancellation/rescheduling.
-  - `UPDATE_PLAN.md`: Updated Stage 3 status and added Stage 4 record.
+  - `tests_backend/test_stage4_scheduler.py`: Offline tests for concurrent workers, duplicate claims, `Asia/Kolkata` + DST gaps/folds, all 5 pre-attempt guards, `429` `Retry-After` + backoff cap, `500/502/503/504` non-retry `AMBIGUOUS_TIMEOUT`, permanent 4xx, expired tokens, process restarts/stale locks, ambiguous outcomes, reconciliation, and cancellation/rescheduling.
+  - `UPDATE_PLAN.md`: Updated Stage 4 critical duplicate-prevention fix record.
 
 ---
 
-### Upcoming Stages (Not Started — Awaiting Sequential Approval)
+### Phase 2, Stage 5 — Authenticated Flask Approval Dashboard (Approved & Complete)
+- **What it means:** Provides a private, responsive, server-rendered owner dashboard to inspect, diff, edit, approve, reject, schedule (`Asia/Kolkata`), cancel, and reconcile LinkedIn drafts and publishing outcomes with strict server-side authentication and session-derived actor identity.
+- **Files Created / Updated:**
+  - `app/dashboard/__init__.py`: Flask `create_app()` factory and blueprint routes for owner login/logout, lifecycle bucket views (`GENERATED`, `HUMANIZED`/`QUALITY_CHECKED`, `PENDING_APPROVAL`, `APPROVED`, `SCHEDULED`, `PUBLISHED`, `FAILED`, `AMBIGUOUS_TIMEOUT`, `REJECTED`/`CANCELLED`), draft inspection & diffing, edit/approve/reject/schedule/cancel/reschedule/reconcile actions, safe OAuth connect/callback/disconnect, and minimal `/healthz`.
+  - `app/dashboard/security.py`: `ServerSessionManager` (opaque random session cookies, SHA-256 server-side tracking + rotation on login + logout invalidation, `HttpOnly`/`SameSite=Lax`/`Secure` in HTTPS deployments), `LoginThrottle` (5-attempt sliding-window lockout with `429` + `Retry-After`), session-bound HMAC CSRF protection, timing-equalized `werkzeug` password verification, and security headers.
+  - `app/dashboard/queries.py`: Dashboard bucket counts, `Asia/Kolkata` schedule formatting alongside UTC, line-by-line version diffing, ambiguous outcome details, and sanitized publishing history/audit queries.
+  - `app/dashboard/templates/`: Responsive HTML5/CSS templates (`base.html`, `login.html`, `overview.html`, `draft_detail.html`, `ambiguous.html`, `history.html`, `connection.html`, `error.html`) with Jinja2 auto-escaping and zero tokens/credentials in HTML or JS.
+  - `app/__init__.py`: Exported `dashboard`.
+  - `tests_backend/test_stage5_dashboard.py`: Offline Flask test client suite covering auth, throttling, session rotation/logout, secure cookies, CSRF, unauthenticated route protection, actor-spoofing rejection, version diffs, edit invalidation, approve/reject/schedule/cancel, ambiguous reconciliation, mocked OAuth connect/disconnect, `/healthz`, and zero secret leakage.
+  - `UPDATE_PLAN.md`: Updated Stage 4 status and added Stage 5 record.
 
-- **Stage 5 — Authenticated Approval Dashboard:**
-  - `app/dashboard/` (Flask blueprints + Jinja templates + CSRF tokens + owner login): view drafts, compare versions side-by-side, inline edit (invalidating prior approvals), approve/reject, schedule in `Asia/Kolkata`, cancel queued jobs, view publish history & sanitized API errors, connect/disconnect personal LinkedIn account, and `/healthz`.
-- **Stage 6 — Documentation, Security Audit & End-to-End Integration Testing:**
-  - Setup guide, environment/tunnel walkthrough, security threat model & isolation verification, full mocked E2E lifecycle tests, and final Phase 2 report.
+---
+
+### Phase 2, Stage 6 — Operational Entrypoints, Security Documentation & End-to-End Verification (Implemented; Pending Review)
+- **What it means:** Finalizes production-ready process separation between the single-process Flask WSGI dashboard and the backend scheduler CLI runner, documents setup/backup/security/single-process constraints, and validates the complete lifecycle end to end with mocked LinkedIn APIs.
+- **Files Created / Updated:**
+  - `app/scheduler_cli.py`: Separate scheduler worker CLI (`--check-config`, `--once`, `--loop`) with upfront config & cipher validation, `SIGINT`/`SIGTERM` graceful shutdown, redacted operational logging, and crash-recovery ticks.
+  - `app/wsgi.py`: Single-process WSGI dashboard entrypoint (`create_wsgi_app`, lazy `application`) validating config & encryption key upfront without spawning background scheduler loops.
+  - `app/__init__.py`: Exported `scheduler_cli` and `wsgi`.
+  - `docs/SETUP.md`: Operational setup guide (Python 3.14.7 `.venv`, key & password-hash generation, `.env.backend`, LinkedIn Developer app permissions, HTTPS tunnel/domain requirements, single-process WSGI & scheduler commands, safe stop, and SQLite + key backup/recovery).
+  - `docs/SECURITY.md`: Security architecture & threat controls (AI isolation, session restart persistence vs. single-process `LoginThrottle` constraint, AES-256-GCM tokens, conditional refresh, disconnect wipe, SHA-256 verification, and `AMBIGUOUS_TIMEOUT` non-retry & reconciliation policy).
+  - `tests_backend/test_stage6_operational_e2e.py`: CLI validation/graceful-stop tests, WSGI startup & zero-scheduler-thread tests, session persistence/invalidation across app restarts, and full mocked E2E Phase 2 workflows (including edit invalidation, scheduled publication, and `503` ambiguous-timeout dashboard reconciliation).
+  - `UPDATE_PLAN.md`: Updated Stage 5 status and added Stage 6 completion record.

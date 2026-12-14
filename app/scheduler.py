@@ -11,11 +11,12 @@ Responsibilities:
   3. Approved `version_id` is still `drafts.current_version_id`
   4. Recomputed SHA-256 hash matches both `publish_queue` and `approvals`
   5. LinkedIn connection is active, personal (`urn:li:person:*`), and `w_member_social` verified
-- Separates permanent 4xx/validation/permission failures from retryable `429` / `5xx`
-  errors with bounded exponential backoff and `Retry-After` compliance.
-- Enforces strict `AMBIGUOUS_TIMEOUT` protection: never auto-retries timeouts,
-  uncertain transport failures, 2xx malformed responses missing a post ID, or
-  expired worker locks after process restarts. Requires explicit reconciliation.
+- Separates deterministic permanent 4xx/validation/permission failures from
+  retryable HTTP `429` rate limits (bounded exponential backoff + `Retry-After`).
+- Enforces strict `AMBIGUOUS_TIMEOUT` protection: never auto-retries HTTP
+  `500`/`502`/`503`/`504` upstream errors, timeouts, uncertain transport
+  failures, 2xx malformed responses missing a post ID, or expired worker locks
+  after process restarts. Preserves attempts and requires explicit reconciliation.
 """
 from __future__ import annotations
 
@@ -458,22 +459,14 @@ class PublishScheduler:
                 actor=worker_id,
             )
         except LinkedInServerError as exc:
-            # HTTP 504 Gateway Timeout can have ambiguous upstream execution; halt rather than resend.
-            if exc.http_status == 504:
-                return self._record_ambiguous_outcome(
-                    queue_id=queue_id,
-                    error_code=exc.error_code or "HTTP_504_AMBIGUOUS",
-                    message=str(exc),
-                    http_status=504,
-                    now=ref_dt,
-                    actor=worker_id,
-                )
-            return self._record_retryable_failure(
+            # HTTP 500/502/503/504 responses on POST /rest/posts are ambiguous unless there is
+            # reliable proof LinkedIn did not process the post; halt rather than risk duplicates.
+            status_code = exc.http_status or 500
+            return self._record_ambiguous_outcome(
                 queue_id=queue_id,
-                error_code=exc.error_code or "UPSTREAM_5XX",
+                error_code=exc.error_code or f"HTTP_{status_code}_AMBIGUOUS",
                 message=str(exc),
-                http_status=exc.http_status or 500,
-                retry_after_seconds=None,
+                http_status=status_code,
                 now=ref_dt,
                 actor=worker_id,
             )

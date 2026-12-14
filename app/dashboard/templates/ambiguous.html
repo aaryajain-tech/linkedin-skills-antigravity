@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Ambiguous Publishing Outcomes — LinkedIn Approval Console{% endblock %}
+{% block content %}
+<h1 style="margin-top:0; font-size: 1.3rem;">Ambiguous Publishing Outcomes</h1>
+<p style="font-size: 0.9rem; color: var(--muted);">
+  These publishing attempts experienced a timeout, HTTP 5xx, missing <code>x-restli-id</code>, or stale worker lock and were halted automatically to prevent duplicate posting. Check your LinkedIn profile manually before confirming reconciliation below.
+</p>
+
+{% if items %}
+  {% for item in items %}
+  <div class="card" style="border-color: #f4c2c7;">
+    <div class="row-actions" style="justify-content: space-between;">
+      <div>
+        <strong><a href="{{ url_for('dashboard.draft_detail', draft_id=item.draft_id) }}">{{ item.title or ('Draft #' ~ item.draft_id) }}</a></strong>
+        &middot; Queue #{{ item.id }} &middot; Draft v{{ item.version_number }}
+      </div>
+      <span class="badge badge-AMBIGUOUS_TIMEOUT">{{ item.status }}</span>
+    </div>
+    <div class="mono" style="margin-top:0.25rem;">Approved Hash: {{ item.approved_content_hash }}</div>
+    <pre class="content-box">{{ item.content_text }}</pre>
+
+    {% if item.latest_attempt %}
+    <div style="font-size:0.86rem; background:#fdebec; color:#9c1c28; padding:0.65rem; border-radius:8px; margin-bottom:0.8rem;">
+      <div><strong>Attempt #{{ item.latest_attempt.attempt_number }}</strong> at {{ item.latest_attempt.attempted_ist }}</div>
+      <div>HTTP Status: {{ item.latest_attempt.http_status or 'N/A (timeout/lock)' }} &middot; Code: {{ item.latest_attempt.error_code or 'AMBIGUOUS_TIMEOUT' }}</div>
+      <div>Details: {{ item.latest_attempt.error_message or item.last_error }}</div>
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('dashboard.reconcile_queue', queue_id=item.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="outcome_{{ item.id }}">Verified Outcome</label>
+      <select id="outcome_{{ item.id }}" name="outcome" required>
+        <option value="PUBLISHED">PUBLISHED — Post appeared on LinkedIn (requires verified URN)</option>
+        <option value="FAILED">FAILED — Confirmed post did NOT appear on LinkedIn</option>
+        <option value="CANCELLED">CANCELLED — Confirmed not posted and withdraw draft</option>
+      </select>
+      <label for="urn_{{ item.id }}">Verified LinkedIn Post URN (required if PUBLISHED)</label>
+      <input id="urn_{{ item.id }}" name="linkedin_post_urn" type="text" placeholder="urn:li:share:... or urn:li:ugcPost:...">
+      <label for="note_{{ item.id }}">Owner Reconciliation Note</label>
+      <input id="note_{{ item.id }}" name="note" type="text" placeholder="Checked personal LinkedIn activity log">
+      <label style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.75rem; color: var(--text);">
+        <input type="checkbox" name="confirm_reconcile" value="yes" required style="width:auto; margin:0;">
+        I explicitly confirm I inspected my LinkedIn profile and accept this reconciliation status.
+      </label>
+      <button type="submit" class="btn">Submit Owner Reconciliation</button>
+    </form>
+  </div>
+  {% endfor %}
+{% else %}
+<div class="card">
+  <p style="color: var(--muted); margin:0;">No unresolved ambiguous publishing outcomes.</p>
+</div>
+{% endif %}
+{% endblock %}

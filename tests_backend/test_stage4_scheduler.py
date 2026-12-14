@@ -260,13 +260,13 @@ class TestStage4Scheduler(unittest.TestCase):
         self.assertEqual(r2["linkedin_post_urn"], "urn:li:share:after-429")
         self.assertEqual(len(session1.calls), 2)
 
-        # 2. Bounded exponential backoff up to max_attempts=3 then FAILED
+        # 2. Bounded exponential backoff on repeated HTTP 429 up to max_attempts=3 then FAILED
         _, _, q2 = self._queue_post("Backoff exhaustion post", scheduled_for_local="2026-12-14T09:50:00", max_attempts=3)
         session2, sched2 = self._make_scheduler(
             [
-                _Resp(503, json_body={"message": "Unavailable 1"}),
-                _Resp(503, json_body={"message": "Unavailable 2"}),
-                _Resp(503, json_body={"message": "Unavailable 3"}),
+                _Resp(429, json_body={"message": "Rate limit 1"}),
+                _Resp(429, json_body={"message": "Rate limit 2"}),
+                _Resp(429, json_body={"message": "Rate limit 3"}),
             ],
             policy=RetryPolicy(base_backoff_seconds=100, max_backoff_seconds=150),
         )
@@ -289,7 +289,46 @@ class TestStage4Scheduler(unittest.TestCase):
                 "SELECT attempt_number, retryable, http_status FROM publish_attempts WHERE queue_id = ? ORDER BY attempt_number",
                 (q2,),
             ).fetchall()
-            self.assertEqual([(a["attempt_number"], a["retryable"], a["http_status"]) for a in attempts], [(1, 1, 503), (2, 1, 503), (3, 0, 503)])
+            self.assertEqual(
+                [(a["attempt_number"], a["retryable"], a["http_status"]) for a in attempts],
+                [(1, 1, 429), (2, 1, 429), (3, 0, 429)],
+            )
+
+    def test_http_500_502_503_504_halt_in_ambiguous_timeout_without_auto_retry(self) -> None:
+        self._connect_member()
+        for code in (500, 502, 503, 504):
+            with self.subTest(http_status=code):
+                draft_id, _, q_id = self._queue_post(
+                    f"Server {code} ambiguity check",
+                    scheduled_for_local="2026-12-14T09:50:00",
+                    max_attempts=3,
+                )
+                session, sched = self._make_scheduler(
+                    [
+                        _Resp(code, json_body={"message": f"Upstream {code}"}),
+                        _Resp(201, headers={"x-restli-id": f"urn:li:share:dup-{code}"}),
+                    ]
+                )
+                out = sched.process_next_due_job(now=self.base_now)
+                self.assertEqual(out["status"], "AMBIGUOUS_TIMEOUT")
+                self.assertFalse(out["retryable"])
+
+                # Even after hours pass, scheduler must NEVER auto-retry ambiguous 5xx outcomes.
+                self.assertIsNone(sched.process_next_due_job(now=self.base_now + timedelta(hours=6)))
+                self.assertEqual(len(session.calls), 1)
+
+                with self.db.read() as conn:
+                    q_row = conn.execute("SELECT status FROM publish_queue WHERE id = ?", (q_id,)).fetchone()
+                    d_row = conn.execute("SELECT current_state FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+                    a_row = conn.execute(
+                        "SELECT http_status, retryable, is_ambiguous FROM publish_attempts WHERE queue_id = ?",
+                        (q_id,),
+                    ).fetchone()
+                    self.assertEqual(q_row["status"], "AMBIGUOUS_TIMEOUT")
+                    self.assertEqual(d_row["current_state"], "FAILED")
+                    self.assertEqual(a_row["http_status"], code)
+                    self.assertEqual(a_row["retryable"], 0)
+                    self.assertEqual(a_row["is_ambiguous"], 1)
 
     def test_permanent_4xx_and_expired_token_do_not_retry(self) -> None:
         self._connect_member()

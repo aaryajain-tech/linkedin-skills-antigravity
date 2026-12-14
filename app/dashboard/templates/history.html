@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Publishing History &amp; Audit — LinkedIn Approval Console{% endblock %}
+{% block content %}
+<h1 style="margin-top:0; font-size: 1.3rem;">Publishing Attempts &amp; Audit Trail</h1>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size: 1.05rem;">Publishing Attempts</h2>
+  {% if attempts %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Queue</th>
+          <th>Draft</th>
+          <th>Attempt</th>
+          <th>Time ({{ app_timezone }})</th>
+          <th>HTTP</th>
+          <th>Retryable / Ambiguous</th>
+          <th>Post URN / Error</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in attempts %}
+        <tr>
+          <td>#{{ a.queue_id }} ({{ a.queue_status }})</td>
+          <td><a href="{{ url_for('dashboard.draft_detail', draft_id=a.draft_id) }}">{{ a.draft_title or ('Draft #' ~ a.draft_id) }}</a></td>
+          <td>#{{ a.attempt_number }}</td>
+          <td>{{ a.attempted_ist }}</td>
+          <td>{{ a.http_status or '—' }}</td>
+          <td>retry={{ a.retryable }}, ambig={{ a.is_ambiguous }}</td>
+          <td class="mono">
+            {% if a.linkedin_post_urn %}{{ a.linkedin_post_urn }}{% endif %}
+            {% if a.error_message %}<div style="color:var(--err-fg);">{{ a.error_code }}: {{ a.error_message }}</div>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No publishing attempts recorded yet.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size: 1.05rem;">Sanitized Audit Log</h2>
+  {% if audits %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Time ({{ app_timezone }})</th>
+          <th>Event</th>
+          <th>Actor</th>
+          <th>Entity</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in audits %}
+        <tr>
+          <td>{{ log.created_ist }}</td>
+          <td class="mono">{{ log.event_type }}</td>
+          <td>{{ log.actor }}</td>
+          <td class="mono">{{ log.entity_type }}:{{ log.entity_id[:24] }}</td>
+          <td class="mono">{{ log.details_safe }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No audit records yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

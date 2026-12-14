@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Owner Sign In — LinkedIn Approval Console{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 420px; margin: 3rem auto;">
+  <h1 style="margin-top:0; font-size: 1.25rem;">Owner Sign In</h1>
+  <p style="font-size: 0.88rem; color: var(--muted);">
+    Private owner console. Enter your local dashboard credentials (never your LinkedIn password).
+  </p>
+  {% if error_msg %}
+  <div class="flash flash-error">{{ error_msg }}</div>
+  {% endif %}
+  <form method="post" action="{{ url_for('dashboard.login') }}">
+    <input type="hidden" name="login_csrf" value="{{ login_csrf }}">
+    <label for="username">Owner Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit" class="btn" style="width:100%;">Sign In</button>
+  </form>
+</div>
+{% endblock %}
