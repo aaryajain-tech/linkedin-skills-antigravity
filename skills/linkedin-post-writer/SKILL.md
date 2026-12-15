@@ -122,7 +122,7 @@ Present clearly (using `lib.approval.render_approval_card` or structured markdow
 5. **Brief quality assessment** (summary of the 9-point audit + judge result if run + char count + recommended manual posting window)
 6. **Optional alternative version** (e.g., tighter or slightly different angle/tone when useful)
 
-If the user confirms the draft as final (or pastes back what they posted later), save it locally via `lib.memory.add_gold(root, final_text, source="approved")` and invite `linkedin-humanizer --mode learn` if they edited it. **Never auto-publish, schedule, or transmit drafts externally.**
+If the user confirms the draft as final (or pastes back what they posted later), save it locally via `lib.memory.add_gold(root, final_text, source="approved")` and invite `linkedin-humanizer --mode learn` if they edited it. If the user asks to send the finished, placeholder-free draft into the local Phase 2 approval dashboard queue, save it strictly at `PENDING_APPROVAL` using `python3 scripts/save_draft.py --title "..." --content-file ...` (reads zero secrets and never approves, schedules, or publishes). **Never auto-publish, schedule, or transmit drafts externally.**
 
 ## Hard rules
 

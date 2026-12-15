@@ -78,6 +78,18 @@ python3 scripts/check_no_secrets.py
 
 ---
 
+## Optional Personal LinkedIn Integration & Approval Dashboard (Phase 2)
+
+If you want to connect your own personal LinkedIn account (`oauth`, single-process Flask owner approval console, `Asia/Kolkata` scheduler, and `POST /rest/posts` publishing), follow the complete walkthrough in [`LINKEDIN_INTEGRATION_GUIDE.md`](LINKEDIN_INTEGRATION_GUIDE.md) (plus [`docs/SETUP.md`](docs/SETUP.md) and [`docs/SECURITY.md`](docs/SECURITY.md)).
+
+To send a finalized chat draft into the local dashboard's `Pending Approval` queue without exposing any secrets to the AI layer:
+
+```bash
+python3 scripts/save_draft.py --title "Post Title" --content-file draft.txt
+```
+
+---
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).

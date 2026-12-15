@@ -149,3 +149,13 @@ This document tracks every phase, user decision, architectural rule, created/mod
   - `docs/SECURITY.md`: Security architecture & threat controls (AI isolation, session restart persistence vs. single-process `LoginThrottle` constraint, AES-256-GCM tokens, conditional refresh, disconnect wipe, SHA-256 verification, and `AMBIGUOUS_TIMEOUT` non-retry & reconciliation policy).
   - `tests_backend/test_stage6_operational_e2e.py`: CLI validation/graceful-stop tests, WSGI startup & zero-scheduler-thread tests, session persistence/invalidation across app restarts, and full mocked E2E Phase 2 workflows (including edit invalidation, scheduled publication, and `503` ambiguous-timeout dashboard reconciliation).
   - `UPDATE_PLAN.md`: Updated Stage 5 status and added Stage 6 completion record.
+
+---
+
+### Post-Stage-6 Enhancements — Chat-to-Dashboard Bridge & Public Onboarding Guide
+- **What it means:** Closes the handoff gap between Phase 1 chat skills and the Phase 2 approval dashboard using pure Python standard library (`scripts/save_draft.py`) without exposing any credentials, `.env.backend`, or approval authority to AI skills, plus adds a complete GitHub-ready integration guide (`LINKEDIN_INTEGRATION_GUIDE.md`).
+- **Files Created / Updated:**
+  - `scripts/save_draft.py`: Pure-stdlib CLI (`--content`, `--content-file`, `--stdin`, `--initial-text`/`--initial-file`, `--title`, `--topic`, `--hook`, `--cta`, `--hashtags`, `--audit-json`/`--audit-summary`) saving drafts into `data/linkedin_agent.db` strictly at `PENDING_APPROVAL` with 3-version provenance (`GENERATED` -> `HUMANIZED` -> `QUALITY_CHECKED`), SHA-256 hash, `<= 3000` char validation, and unresolved `[MY TAKE]` guard.
+  - `LINKEDIN_INTEGRATION_GUIDE.md`: End-to-end onboarding guide for GitHub users covering cloning, `.venv`, LinkedIn Developer Portal products, HTTPS tunnel/domain setup, `.env.backend`, Phase 1 memory setup, connecting LinkedIn, bridging drafts via `scripts/save_draft.py`, dashboard approval/scheduling, scheduler CLI, and troubleshooting.
+  - `references/operating-rules.md`, `skills/linkedin-post-writer/SKILL.md`, `skills/linkedin-repurposer/SKILL.md`, `README.md`: Documented `scripts/save_draft.py` and `LINKEDIN_INTEGRATION_GUIDE.md` cleanly within draft-only boundaries.
+  - `tests/test_save_draft.py` & `tests_backend/test_stage6_operational_e2e.py`: Verified stdlib bridge behavior and full `save_draft.py` -> Flask dashboard -> owner approve/schedule -> mocked publish E2E flow.
