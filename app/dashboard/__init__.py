@@ -389,6 +389,13 @@ def _build_core_dashboard(
     return app, bp, deps
 
 
+def _wants_json_response() -> bool:
+    if request.is_json:
+        return True
+    accept = (request.headers.get("Accept") or "").lower()
+    return "application/json" in accept and "text/html" not in accept
+
+
 def create_manual_app(
     config: ManualConfig,
     *,
@@ -402,7 +409,13 @@ def create_manual_app(
     Strictly omits LinkedIn OAuth, encrypted token management, LinkedIn API
     client initialization, and automated scheduler loops.
     """
-    app, bp, _ = _build_core_dashboard(
+    from ..manual_service import (
+        ManualConfirmationError,
+        ManualPublishingService,
+        ManualScheduleError,
+    )
+
+    app, bp, deps = _build_core_dashboard(
         config,
         db=db,
         session_manager=session_manager,
@@ -411,6 +424,163 @@ def create_manual_app(
         manual_mode=True,
         tok_mgr=None,
     )
+    database: Database = deps["db"]
+    lifecycle: PostLifecycleService = deps["lifecycle"]
+    sess_mgr: ServerSessionManager = deps["session_manager"]
+    owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
+    manual_svc = ManualPublishingService(
+        database,
+        default_timezone=config.app_timezone,
+        lifecycle=lifecycle,
+    )
+    deps["manual_service"] = manual_svc
+
+    @bp.route("/drafts/<int:draft_id>/schedule", methods=["POST"])
+    @owner_required
+    def manual_schedule_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        scheduled_local = _request_value("scheduled_for_local").strip()
+        tz_override = _request_value("scheduled_timezone").strip() or config.app_timezone
+
+        try:
+            res = manual_svc.schedule_draft(
+                draft_id=draft_id,
+                scheduled_for_local=scheduled_local,
+                scheduled_timezone=tz_override,
+                actor=owner,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(
+                f"Scheduled manual reminder in {res['timezone']} ({res['local_display']}).",
+                "success",
+            )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except (ManualScheduleError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/queue/<int:queue_id>/reschedule", methods=["POST"])
+    @owner_required
+    def manual_reschedule_queue(queue_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        scheduled_local = _request_value("scheduled_for_local").strip()
+        tz_override = _request_value("scheduled_timezone").strip() or config.app_timezone
+
+        try:
+            res = manual_svc.reschedule_scheduled_draft(
+                queue_id=queue_id,
+                scheduled_for_local=scheduled_local,
+                scheduled_timezone=tz_override,
+                actor=owner,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(
+                f"Rescheduled manual slot #{queue_id} ({res['local_display']}).",
+                "success",
+            )
+            return redirect(request.referrer or url_for("dashboard.overview", bucket="scheduled"))
+        except (ManualScheduleError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(request.referrer or url_for("dashboard.overview", bucket="scheduled")), 400
+
+    @bp.route("/queue/<int:queue_id>/cancel", methods=["POST"])
+    @owner_required
+    def manual_cancel_queue(queue_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        reason = _request_value("reason", "Cancelled by owner from Manual Studio")
+
+        try:
+            res = manual_svc.cancel_scheduled_draft(
+                queue_id=queue_id,
+                actor=owner,
+                reason=reason,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(f"Cancelled scheduled slot #{queue_id}.", "success")
+            return redirect(request.referrer or url_for("dashboard.overview"))
+        except LifecycleError as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(request.referrer or url_for("dashboard.overview")), 400
+
+    @bp.route("/drafts/<int:draft_id>/confirm-published", methods=["POST"])
+    @owner_required
+    def manual_confirm_published(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+
+        confirmed = _request_value("confirm_published").strip().lower() in ("yes", "true", "1")
+        if not confirmed:
+            msg = "Explicit manual publication confirmation is required."
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": msg}), 400
+            flash(msg, "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+        manual_post_url = _request_value("manual_post_url").strip() or None
+        published_at_local = _request_value("published_at_local").strip() or None
+        published_tz = _request_value("published_timezone").strip() or config.app_timezone
+        note = _request_value("note").strip()
+
+        try:
+            res = manual_svc.confirm_manual_published(
+                draft_id=draft_id,
+                actor=owner,
+                manual_post_url=manual_post_url,
+                published_at_local=published_at_local,
+                published_timezone=published_tz,
+                note=note,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(f"Recorded manual LinkedIn publication by {owner}.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except (ManualConfirmationError, ManualScheduleError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/record-missed", methods=["POST"])
+    @owner_required
+    def manual_record_missed(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        reason = _request_value("reason").strip()
+        missed_raw = _request_value("missed", "true").strip().lower()
+        missed = missed_raw in ("yes", "true", "1")
+        queue_id_raw = _request_value("queue_id").strip()
+        queue_id = int(queue_id_raw) if queue_id_raw.isdigit() else None
+
+        try:
+            res = manual_svc.record_manual_failure(
+                draft_id=draft_id,
+                actor=owner,
+                reason=reason,
+                missed=missed,
+                queue_id=queue_id,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(f"Recorded manual status {res['error_code']}.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except (ManualConfirmationError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
     app.register_blueprint(bp)
     return app
 
