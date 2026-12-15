@@ -86,6 +86,10 @@ python3 "$B/scripts/voice_stats.py" --draft draft.md
 # Build a clean-context judge brief and check the verdict
 python3 "$B/scripts/judge.py" prompt --draft draft.md
 python3 "$B/scripts/judge.py" check --verdict answer.txt --round 1
+
+# Optional Phase 2 bridge: save a finalized, placeholder-free post into local SQLite at PENDING_APPROVAL
+# (Pure stdlib, reads zero credentials, never approves, schedules, or publishes)
+python3 "$B/scripts/save_draft.py" --title "Draft title" --content-file draft.txt
 ```
 
 ## Character and layout limits

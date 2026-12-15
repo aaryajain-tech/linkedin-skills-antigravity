@@ -12,6 +12,7 @@ __all__ = [
     "dashboard",
     "db",
     "lifecycle",
+    "manual_wsgi",
     "oauth",
     "publisher",
     "scheduler",

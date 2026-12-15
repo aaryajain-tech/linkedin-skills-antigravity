@@ -1,8 +1,55 @@
 {% extends "base.html" %}
-{% block title %}Publishing History &amp; Audit — LinkedIn Approval Console{% endblock %}
+{% block title %}Publishing History &amp; Audit — {{ 'Manual Publishing Studio' if manual_mode else 'LinkedIn Approval Console' }}{% endblock %}
 {% block content %}
-<h1 style="margin-top:0; font-size: 1.3rem;">Publishing Attempts &amp; Audit Trail</h1>
+<h1 style="margin-top:0; font-size: 1.3rem;">
+  {{ 'Manual Publishing History & Audit Trail' if manual_mode else 'Publishing Attempts & Audit Trail' }}
+</h1>
 
+{% if manual_mode %}
+<div class="card">
+  <h2 style="margin-top:0; font-size: 1.05rem;">Manual Publishing Outcomes ({{ app_timezone }})</h2>
+  {% if manual_history %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Draft</th>
+          <th>Outcome</th>
+          <th>Code</th>
+          <th>Scheduled ({{ app_timezone }})</th>
+          <th>Published ({{ app_timezone }})</th>
+          <th>Confirmed By</th>
+          <th>LinkedIn Post URL</th>
+          <th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for h in manual_history %}
+        <tr>
+          <td><a href="{{ url_for('dashboard.draft_detail', draft_id=h.draft_id) }}"><strong>{{ h.title or ('Draft #' ~ h.draft_id) }}</strong></a></td>
+          <td><span class="badge badge-{{ h.draft_state }}">{{ h.draft_state }}</span></td>
+          <td class="mono">{{ h.confirmation_code or '—' }}</td>
+          <td>{{ h.scheduled_local_display or '—' }}</td>
+          <td>{{ h.published_at_local or '—' }}</td>
+          <td>{{ h.confirmed_by or '—' }}</td>
+          <td>
+            {% if h.manual_post_url %}
+              <a href="{{ h.manual_post_url }}" target="_blank" rel="noopener noreferrer">{{ h.manual_post_url }}</a>
+            {% else %}
+              <span style="color: var(--muted);">—</span>
+            {% endif %}
+          </td>
+          <td>{{ h.outcome_note or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No manual publishing outcomes recorded yet.</p>
+  {% endif %}
+</div>
+{% else %}
 <div class="card">
   <h2 style="margin-top:0; font-size: 1.05rem;">Publishing Attempts</h2>
   {% if attempts %}
@@ -41,6 +88,7 @@
   <p style="color: var(--muted);">No publishing attempts recorded yet.</p>
   {% endif %}
 </div>
+{% endif %}
 
 <div class="card">
   <h2 style="margin-top:0; font-size: 1.05rem;">Sanitized Audit Log</h2>

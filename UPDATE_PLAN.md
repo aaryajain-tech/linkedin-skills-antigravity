@@ -149,3 +149,27 @@ This document tracks every phase, user decision, architectural rule, created/mod
   - `docs/SECURITY.md`: Security architecture & threat controls (AI isolation, session restart persistence vs. single-process `LoginThrottle` constraint, AES-256-GCM tokens, conditional refresh, disconnect wipe, SHA-256 verification, and `AMBIGUOUS_TIMEOUT` non-retry & reconciliation policy).
   - `tests_backend/test_stage6_operational_e2e.py`: CLI validation/graceful-stop tests, WSGI startup & zero-scheduler-thread tests, session persistence/invalidation across app restarts, and full mocked E2E Phase 2 workflows (including edit invalidation, scheduled publication, and `503` ambiguous-timeout dashboard reconciliation).
   - `UPDATE_PLAN.md`: Updated Stage 5 status and added Stage 6 completion record.
+
+---
+
+### Post-Stage-6 Enhancements — Chat-to-Dashboard Bridge & Public Onboarding Guide
+- **What it means:** Closes the handoff gap between Phase 1 chat skills and the Phase 2 approval dashboard using pure Python standard library (`scripts/save_draft.py`) without exposing any credentials, `.env.backend`, or approval authority to AI skills, plus adds a complete GitHub-ready integration guide (`LINKEDIN_INTEGRATION_GUIDE.md`).
+- **Files Created / Updated:**
+  - `scripts/save_draft.py`: Pure-stdlib CLI (`--content`, `--content-file`, `--stdin`, `--initial-text`/`--initial-file`, `--title`, `--topic`, `--hook`, `--cta`, `--hashtags`, `--audit-json`/`--audit-summary`) saving drafts into `data/linkedin_agent.db` strictly at `PENDING_APPROVAL` with 3-version provenance (`GENERATED` -> `HUMANIZED` -> `QUALITY_CHECKED`), SHA-256 hash, `<= 3000` char validation, and unresolved `[MY TAKE]` guard.
+  - `LINKEDIN_INTEGRATION_GUIDE.md`: End-to-end onboarding guide for GitHub users covering cloning, `.venv`, LinkedIn Developer Portal products, HTTPS tunnel/domain setup, `.env.backend`, Phase 1 memory setup, connecting LinkedIn, bridging drafts via `scripts/save_draft.py`, dashboard approval/scheduling, scheduler CLI, and troubleshooting.
+  - `references/operating-rules.md`, `skills/linkedin-post-writer/SKILL.md`, `skills/linkedin-repurposer/SKILL.md`, `README.md`: Documented `scripts/save_draft.py` and `LINKEDIN_INTEGRATION_GUIDE.md` cleanly within draft-only boundaries.
+  - `tests/test_save_draft.py` & `tests_backend/test_stage6_operational_e2e.py`: Verified stdlib bridge behavior and full `save_draft.py` -> Flask dashboard -> owner approve/schedule -> mocked publish E2E flow.
+
+---
+
+### Manual Publishing Edition (`feat/linkedin-manual-studio`) — Stages 1–4 Complete
+- **What it means:** Provides a completely independent, zero-API-credential Manual Publishing Edition on branch `feat/linkedin-manual-studio` using `data/manual_studio.db` and `app/manual_wsgi.py` while leaving Automated Edition (`data/linkedin_agent.db`, `app/wsgi.py`, `app/scheduler_cli.py`, `main`) intact.
+- **Stage 1 (Foundation & Isolation):**
+  - Added `ManualConfig` & `load_manual_config()` in `app/config.py`, `.env.manual.example`, `app/manual_wsgi.py`, and `create_manual_app()` in `app/dashboard/__init__.py` without OAuth, token encryption, LinkedIn API clients, or scheduler loops.
+- **Stage 2 (Manual Lifecycle, Calendar Backend & Audit-Only URL Correction):**
+  - Created `app/manual_service.py` (`ManualPublishingService`, `resolve_manual_schedule_utc`, `analyze_manual_schedule`, `utc_to_local`, `validate_manual_post_url`) supporting draft lifecycle, approval/SHA-256 verification, bidirectional timezone/DST handling (`Asia/Kolkata` default), past/gap rejection, overdue non-auto-publish protection, manual confirmation storing `manual_post_url` strictly in `audit_log.details_json` (`manual.published_confirmed`, leaving `publish_attempts.error_message` and `linkedin_post_urn` `NULL`), and missed/failed tracking (`MANUAL_MISSED` / `MANUAL_FAILED`).
+  - Wired owner-authenticated CSRF-protected backend endpoints in `create_manual_app()` and verified via `tests_backend/test_manual_stage2.py`.
+- **Stage 3 (Manual Studio Dashboard UI):**
+  - Implemented homepage real DB stat buckets & upcoming reminders (`app/dashboard/templates/overview.html`), draft creation UI (`app/dashboard/templates/manual_new_draft.html` + `/drafts/new`), monthly/weekly/agenda calendar (`app/dashboard/templates/manual_calendar.html` + `/calendar`), step-by-step humanize/local quality check/approval/scheduling/confirmation workflow (`app/dashboard/templates/draft_detail.html`), CSP-safe clipboard & confirmation script (`app/dashboard/static/manual_studio.js`), and manual outcomes history (`app/dashboard/templates/history.html`), verified via `tests_backend/test_manual_stage3.py`.
+- **Stage 4 (Documentation, Runtime Startup Check & Verification):**
+  - Completed [`docs/MANUAL_STUDIO_SETUP.md`](docs/MANUAL_STUDIO_SETUP.md), [`docs/MANUAL_STUDIO_USER_GUIDE.md`](docs/MANUAL_STUDIO_USER_GUIDE.md), [`README.md`](README.md) edition comparison, and full offline regression/security/runtime verification.

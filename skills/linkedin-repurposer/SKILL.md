@@ -57,6 +57,7 @@ Not for a blank-page draft (use `linkedin-post-writer`) and not for auditing a f
    - Suggested hook(s) and alternative hook/format options
    - Suggested CTA and 0-2 relevant hashtags (where appropriate)
    - Brief quality assessment and first-comment link note (if applicable)
+   - *(Optional Phase 2 bridge)* If the user asks to stage a finalized, placeholder-free draft for review in the local approval dashboard, save it strictly at `PENDING_APPROVAL` via `python3 scripts/save_draft.py --source-skill linkedin-repurposer --title "..." --content-file ...` (never approves, schedules, or touches credentials).
 
 ## Native-fit rules (source -> LinkedIn)
 

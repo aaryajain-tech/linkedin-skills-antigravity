@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}New Draft — Manual Publishing Studio{% endblock %}
+{% block content %}
+<div style="margin-bottom: 0.75rem;">
+  <a href="{{ url_for('dashboard.overview') }}">&larr; Back to Dashboard</a>
+</div>
+
+<div class="card">
+  <h1 style="margin-top: 0; font-size: 1.3rem;">Create New LinkedIn Draft</h1>
+  <p style="font-size: 0.88rem; color: var(--muted);">
+    Drafts enter the lifecycle cleanly without skipping humanization, quality checks, or explicit owner approval.
+    Only enter real experiences, opinions, and facts you can stand behind.
+  </p>
+
+  <form method="post" action="{{ url_for('dashboard.manual_new_draft') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <label for="draft_title">Internal Title or Label</label>
+    <input id="draft_title" name="title" type="text" maxlength="160"
+           value="{{ form_data.title if form_data else '' }}"
+           placeholder="e.g., Post-mortem lessons on Postgres connection pooling">
+
+    <div class="form-row-2">
+      <div>
+        <label for="draft_topic">Topic (optional)</label>
+        <input id="draft_topic" name="topic" type="text" maxlength="160"
+               value="{{ form_data.topic if form_data else '' }}"
+               placeholder="e.g., Backend reliability">
+      </div>
+      <div>
+        <label for="draft_audience">Target Audience (optional)</label>
+        <input id="draft_audience" name="target_audience" type="text" maxlength="160"
+               value="{{ form_data.target_audience if form_data else '' }}"
+               placeholder="e.g., Engineering managers & backend engineers">
+      </div>
+    </div>
+
+    <label for="draft_content">LinkedIn Post Content</label>
+    <textarea id="draft_content" name="content_text" rows="10" required
+              placeholder="Write your LinkedIn post here...">{{ form_data.content_text if form_data else '' }}</textarea>
+
+    <div class="form-row-2">
+      <div>
+        <label for="draft_hook">Hook Summary (optional)</label>
+        <input id="draft_hook" name="hook_text" type="text" maxlength="300"
+               value="{{ form_data.hook_text if form_data else '' }}"
+               placeholder="Opening line highlight">
+      </div>
+      <div>
+        <label for="draft_cta">Call to Action (optional)</label>
+        <input id="draft_cta" name="cta_text" type="text" maxlength="300"
+               value="{{ form_data.cta_text if form_data else '' }}"
+               placeholder="Question or next step for readers">
+      </div>
+    </div>
+
+    <fieldset style="border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 0.9rem; margin: 0.65rem 0 1rem;">
+      <legend style="font-size: 0.85rem; font-weight: 600; color: var(--muted); padding: 0 0.35rem;">Submission Step</legend>
+      {% set selected_action = form_data.workflow_action if form_data else 'raw' %}
+      <label style="display: flex; gap: 0.5rem; align-items: flex-start; font-weight: 400; color: var(--text); margin-bottom: 0.45rem;">
+        <input type="radio" name="workflow_action" value="raw" {{ 'checked' if selected_action != 'humanize_audit' else '' }}>
+        <span>
+          <strong>Save as Raw Draft (<code>GENERATED</code>)</strong> — Review, refine humanization, and run local quality checks step by step on the draft page.
+        </span>
+      </label>
+      <label style="display: flex; gap: 0.5rem; align-items: flex-start; font-weight: 400; color: var(--text); margin-bottom: 0;">
+        <input type="radio" name="workflow_action" value="humanize_audit" {{ 'checked' if selected_action == 'humanize_audit' else '' }}>
+        <span>
+          <strong>Save &amp; Run Local Quality Audit (<code>PENDING_APPROVAL</code>)</strong> — Records your exact draft through <code>HUMANIZED</code> &amp; <code>QUALITY_CHECKED</code> local checks and queues it for your explicit approval (never fabricates text or auto-approves).
+        </span>
+      </label>
+    </fieldset>
+
+    <div class="row-actions">
+      <button type="submit" class="btn">Save Draft</button>
+      <a href="{{ url_for('dashboard.overview') }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

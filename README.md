@@ -78,6 +78,44 @@ python3 scripts/check_no_secrets.py
 
 ---
 
+## Two Self-Contained Editions (Phase 2)
+
+This repository cleanly separates two independent personal workflows built on top of the Phase 1 skills and 9-point Humanizer pipeline:
+
+| Feature | Manual Publishing Edition (`feat/linkedin-manual-studio`) | Automated Publishing Edition (`feat/antigravity-linkedin-agent`) |
+|---|---|---|
+| **LinkedIn Developer App / OAuth** | Not required | Required (`openid`, `profile`, verified `w_member_social`) |
+| **API Tokens & Encryption Key** | Not required | Required (`TOKEN_ENCRYPTION_KEY`) |
+| **Entrypoint** | `python -m app.manual_wsgi` (`127.0.0.1:8080`) | `python -m app.wsgi` + `python -m app.scheduler_cli` |
+| **SQLite Database** | `data/manual_studio.db` | `data/linkedin_agent.db` |
+| **Publishing Mechanism** | **100% Manual** (Copy exact approved text -> paste on LinkedIn -> confirm in studio) | Approval-gated backend `POST /rest/posts` scheduler |
+| **Auto-Publishing on Schedule** | **Never** (overdue slots wait for explicit human confirmation) | Scheduler publishes `APPROVED` & `QUEUED` posts when due |
+
+### Manual Publishing Edition (Manual Studio)
+Manual Studio never connects to LinkedIn APIs, initializes OAuth/token managers, or starts background scheduler threads. It gives owners a private Flask dashboard for creating/editing drafts, running local quality checks, approving versions (SHA-256 locked), managing a monthly/weekly/agenda calendar (`Asia/Kolkata`), copying unmodified approved text, manually confirming publication, and viewing audit history.
+
+- Setup & Operations: [`docs/MANUAL_STUDIO_SETUP.md`](docs/MANUAL_STUDIO_SETUP.md)
+- Complete User Guide: [`docs/MANUAL_STUDIO_USER_GUIDE.md`](docs/MANUAL_STUDIO_USER_GUIDE.md)
+- Quick launch (inside `.venv` after configuring `.env.manual` from [`.env.manual.example`](.env.manual.example)):
+  ```bash
+  python -m app.manual_wsgi
+  ```
+- Stage a chat draft into Manual Studio's `Pending Approval` queue:
+  ```bash
+  python3 scripts/save_draft.py --db-path data/manual_studio.db --title "Post Title" --content-file draft.txt
+  ```
+
+### Automated Publishing Edition (Approval-Based Backend)
+If you want to connect your own personal LinkedIn account (`oauth`, single-process Flask owner approval console, `Asia/Kolkata` scheduler, and `POST /rest/posts` publishing), follow the complete walkthrough in [`LINKEDIN_INTEGRATION_GUIDE.md`](LINKEDIN_INTEGRATION_GUIDE.md) (plus [`docs/SETUP.md`](docs/SETUP.md) and [`docs/SECURITY.md`](docs/SECURITY.md)).
+
+To send a finalized chat draft into the Automated Edition dashboard's `Pending Approval` queue without exposing any secrets to the AI layer:
+
+```bash
+python3 scripts/save_draft.py --title "Post Title" --content-file draft.txt
+```
+
+---
+
 ## License
 
 MIT — see [`LICENSE`](LICENSE).

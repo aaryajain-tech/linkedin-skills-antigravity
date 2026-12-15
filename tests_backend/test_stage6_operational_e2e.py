@@ -283,6 +283,72 @@ class TestStage6OperationalAndE2E(unittest.TestCase):
                 "PUBLISHED",
             )
 
+    def test_save_draft_cli_to_dashboard_approve_and_publish(self) -> None:
+        from app.scheduler_cli import validate_runtime_environment
+        from scripts.save_draft import save_pending_draft
+
+        cfg = validate_runtime_environment(env_file=self.env_file, environ={})
+        saved = save_pending_draft(
+            db_path=cfg.sqlite_db_path,
+            title="Meetup Bridge Post",
+            topic="Tech Meetup",
+            content_text="Shared our P99 latency notes at last night's systems meetup.",
+            hook_text="One benchmark rule caught everyone's eye at last night's meetup.",
+            cta_text="How do you measure tail latency in production?",
+            hashtags=["#Systems", "#Performance"],
+        )
+        draft_id = saved["draft_id"]
+
+        db = Database(cfg.sqlite_db_path)
+        db.initialize()
+        mock_http = _E2EMockHttpSession(
+            post_outcomes=[_FakeHttpResponse(201, headers={"x-restli-id": "urn:li:share:bridge-post-1"})]
+        )
+        oauth = LinkedInOAuthClient(cfg, db, http_session=mock_http)  # type: ignore[arg-type]
+        tok_mgr = TokenManager(cfg, db, oauth_client=oauth)
+        posts_client = LinkedInPostsClient(cfg, http_session=mock_http)  # type: ignore[arg-type]
+        sched = PublishScheduler(config=cfg, db=db, token_manager=tok_mgr, posts_client=posts_client)
+        app = create_app(
+            cfg, db=db, oauth_client=oauth, token_manager=tok_mgr, posts_client=posts_client, scheduler=sched
+        )
+        web = app.test_client()
+
+        l_csrf = _extract_csrf(web.get("/login").get_data(as_text=True))
+        web.post("/login", data={"username": "aarya", "password": self.password, "login_csrf": l_csrf})
+        csrf = _extract_csrf(web.get("/").get_data(as_text=True))
+
+        # Mocked OAuth connect
+        oauth_redir = web.post("/linkedin/connect", data={"csrf_token": csrf}, follow_redirects=False)
+        state = parse_qs(urlparse(oauth_redir.headers["Location"]).query)["state"][0]
+        web.get(f"/auth/linkedin/callback?code=bridge-code&state={state}")
+
+        # Verify bridged draft renders in Pending Approval & Draft Detail
+        pending_html = web.get("/?bucket=pending").get_data(as_text=True)
+        self.assertIn("Meetup Bridge Post", pending_html)
+        detail_html = web.get(f"/drafts/{draft_id}").get_data(as_text=True)
+        self.assertIn(saved["content_hash"], detail_html)
+
+        # Owner approves & schedules via dashboard, scheduler publishes cleanly
+        app_resp = web.post(
+            f"/drafts/{draft_id}/approve",
+            data={"csrf_token": csrf, "expected_content_hash": saved["content_hash"]},
+            follow_redirects=False,
+        )
+        self.assertEqual(app_resp.status_code, 302)
+        sched_resp = web.post(
+            f"/drafts/{draft_id}/schedule",
+            data={"csrf_token": csrf, "scheduled_for_local": "2026-12-14T10:00"},
+            follow_redirects=False,
+        )
+        self.assertEqual(sched_resp.status_code, 302)
+
+        out = sched.run_pending(now=datetime(2026, 12, 14, 4, 35, 0, tzinfo=timezone.utc))
+        self.assertEqual(out["processed"][0]["status"], "PUBLISHED")
+        self.assertEqual(
+            mock_http.published_calls[0]["json"]["commentary"],
+            "Shared our P99 latency notes at last night's systems meetup.",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

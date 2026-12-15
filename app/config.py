@@ -17,7 +17,9 @@ from dotenv import dotenv_values
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_ENV_FILE = ROOT_DIR / ".env.backend"
+DEFAULT_MANUAL_ENV_FILE = ROOT_DIR / ".env.manual"
 DEFAULT_DB_PATH = ROOT_DIR / "data" / "linkedin_agent.db"
+DEFAULT_MANUAL_DB_PATH = ROOT_DIR / "data" / "manual_studio.db"
 DEFAULT_TIMEZONE = "Asia/Kolkata"
 DEFAULT_API_VERSION = "202611"
 DEFAULT_SCOPES = ("openid", "profile", "w_member_social")
@@ -25,6 +27,7 @@ DEFAULT_SCOPES = ("openid", "profile", "w_member_social")
 _ALLOWED_ENVS = {"development", "staging", "production"}
 _API_VERSION_RE = re.compile(r"^\d{6}(?:\.\d{2})?$")
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+_AI_ADMIN_USERS = frozenset({"ai", "ai_agent", "agent", "assistant", "llm", "model"})
 
 
 class ConfigError(ValueError):
@@ -187,6 +190,98 @@ def load_config(
         linkedin_scopes=scopes,
         linkedin_api_version=api_version,
         token_encryption_key=enc_key,
+        dashboard_secret_key=dash_secret,
+        dashboard_admin_user=admin_user,
+        dashboard_admin_password_hash=admin_pw_hash,
+    )
+
+
+@dataclass(frozen=True)
+class ManualConfig:
+    """Validated runtime configuration for the Manual Publishing Edition.
+
+    Requires only dashboard authentication, timezone, and manual database
+    settings; never requires LinkedIn OAuth, API credentials, or token keys.
+    """
+
+    app_env: str
+    app_timezone: str
+    sqlite_db_path: Path
+    dashboard_secret_key: str = field(repr=False)
+    dashboard_admin_user: str
+    dashboard_admin_password_hash: str = field(repr=False)
+    edition: str = "manual"
+
+    @property
+    def zoneinfo(self) -> ZoneInfo:
+        return ZoneInfo(self.app_timezone)
+
+    def redacted_summary(self) -> dict[str, object]:
+        """Safe diagnostic summary containing zero secrets or password hashes."""
+        return {
+            "edition": self.edition,
+            "app_env": self.app_env,
+            "app_timezone": self.app_timezone,
+            "sqlite_db_path": str(self.sqlite_db_path),
+            "dashboard_secret_key_configured": bool(self.dashboard_secret_key),
+            "dashboard_admin_user": self.dashboard_admin_user,
+            "dashboard_admin_password_hash_configured": bool(self.dashboard_admin_password_hash),
+        }
+
+
+def load_manual_config(
+    *,
+    env_file: Optional[Path] = DEFAULT_MANUAL_ENV_FILE,
+    environ: Optional[dict[str, str]] = None,
+    require_secrets: bool = True,
+) -> ManualConfig:
+    """Load and validate configuration for the standalone Manual Studio edition."""
+    merged: dict[str, str] = {}
+    if env_file is not None and Path(env_file).is_file():
+        for k, v in dotenv_values(Path(env_file), encoding="utf-8").items():
+            if v is not None:
+                merged[k] = v
+    source_env = environ if environ is not None else os.environ
+    for k, v in source_env.items():
+        merged[k] = v
+
+    app_env = (merged.get("APP_ENV") or "development").strip().lower()
+    if app_env not in _ALLOWED_ENVS:
+        raise ConfigError(f"APP_ENV must be one of {sorted(_ALLOWED_ENVS)}, got {app_env!r}")
+
+    app_timezone = validate_timezone(merged.get("APP_TIMEZONE") or DEFAULT_TIMEZONE)
+
+    raw_db = (merged.get("SQLITE_DB_PATH") or str(DEFAULT_MANUAL_DB_PATH)).strip()
+    db_path = Path(raw_db)
+    if not db_path.is_absolute():
+        db_path = (ROOT_DIR / db_path).resolve()
+
+    dash_secret = (merged.get("DASHBOARD_SECRET_KEY") or "").strip()
+    admin_user = (merged.get("DASHBOARD_ADMIN_USER") or "owner").strip()
+    admin_pw_hash = (merged.get("DASHBOARD_ADMIN_PASSWORD_HASH") or "").strip()
+
+    if not admin_user or admin_user.lower() in _AI_ADMIN_USERS:
+        raise ConfigError("DASHBOARD_ADMIN_USER must identify a non-AI owner account.")
+
+    if require_secrets:
+        missing = [
+            name
+            for name, val in (
+                ("DASHBOARD_SECRET_KEY", dash_secret),
+                ("DASHBOARD_ADMIN_USER", admin_user),
+                ("DASHBOARD_ADMIN_PASSWORD_HASH", admin_pw_hash),
+            )
+            if not val
+        ]
+        if missing:
+            raise ConfigError(
+                f"Missing required Manual Studio configuration variable(s): {', '.join(missing)}"
+            )
+
+    return ManualConfig(
+        app_env=app_env,
+        app_timezone=app_timezone,
+        sqlite_db_path=db_path,
         dashboard_secret_key=dash_secret,
         dashboard_admin_user=admin_user,
         dashboard_admin_password_hash=admin_pw_hash,

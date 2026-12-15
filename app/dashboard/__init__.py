@@ -1,8 +1,14 @@
-"""Authenticated private Flask approval dashboard package (Stage 5)."""
+"""Authenticated private Flask approval dashboard package.
+
+Supports:
+- `create_app()` for the Automated Publishing Edition (OAuth + scheduler routes)
+- `create_manual_app()` for the standalone Manual Publishing Edition without
+  initializing LinkedIn OAuth, token encryption/management, or API publishing.
+"""
 from __future__ import annotations
 
 import secrets
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from flask import (
     Blueprint,
@@ -17,14 +23,10 @@ from flask import (
     url_for,
 )
 
-from ..config import BackendConfig
+from ..config import BackendConfig, ManualConfig
 from ..db import Database
 from ..lifecycle import LifecycleError, PostLifecycleService, compute_content_hash
-from ..oauth import LinkedInOAuthClient, OAuthError
-from ..publisher import LinkedInPostsClient
-from ..scheduler import PublishScheduler, ScheduleValidationError, SchedulerError, resolve_schedule_utc
-from ..token_manager import TokenManager
-from .queries import BUCKET_DEFINITIONS, DashboardQueries
+from .queries import BUCKET_DEFINITIONS, MANUAL_BUCKET_DEFINITIONS, DashboardQueries
 from .security import (
     LoginThrottle,
     SESSION_COOKIE_NAME,
@@ -32,6 +34,12 @@ from .security import (
     apply_security_headers,
     require_owner_session,
 )
+
+if TYPE_CHECKING:
+    from ..oauth import LinkedInOAuthClient
+    from ..publisher import LinkedInPostsClient
+    from ..scheduler import PublishScheduler
+    from ..token_manager import TokenManager
 
 _SPOOFABLE_ACTOR_FIELDS = ("actor", "decided_by", "approved_by", "edited_by", "user")
 
@@ -68,59 +76,50 @@ def _request_value(key: str, default: str = "") -> str:
     return default
 
 
-def create_app(
-    config: BackendConfig,
+def _build_core_dashboard(
+    config: BackendConfig | ManualConfig,
     *,
     db: Optional[Database] = None,
-    oauth_client: Optional[LinkedInOAuthClient] = None,
-    token_manager: Optional[TokenManager] = None,
-    posts_client: Optional[LinkedInPostsClient] = None,
-    scheduler: Optional[PublishScheduler] = None,
     session_manager: Optional[ServerSessionManager] = None,
     login_throttle: Optional[LoginThrottle] = None,
     force_secure_cookies: Optional[bool] = None,
-) -> Flask:
-    """Application factory for the owner-only Flask approval dashboard."""
+    manual_mode: bool = False,
+    tok_mgr: Any = None,
+) -> tuple[Flask, Blueprint, dict[str, Any]]:
+    """Construct Flask app, shared owner-auth protections, and core draft routes."""
     database = db or Database(config.sqlite_db_path)
     database.initialize()
 
     lifecycle = PostLifecycleService(database)
-    oauth = oauth_client or LinkedInOAuthClient(config, database)
-    tok_mgr = token_manager or TokenManager(config, database, oauth_client=oauth)
-    client = posts_client or LinkedInPostsClient(config)
-    sched = scheduler or PublishScheduler(
-        config=config,
-        db=database,
-        token_manager=tok_mgr,
-        posts_client=client,
-        lifecycle=lifecycle,
-    )
     sess_mgr = session_manager or ServerSessionManager(
         config, database, force_secure_cookies=force_secure_cookies
     )
     throttle = login_throttle or LoginThrottle()
     queries = DashboardQueries(database, tz_name=config.app_timezone)
+    visible_buckets = (
+        MANUAL_BUCKET_DEFINITIONS
+        if manual_mode
+        else BUCKET_DEFINITIONS
+    )
 
-    app = Flask(__name__, template_folder="templates")
-    # Set only ephemeral runtime secret for flash cookies; primary auth uses ServerSessionManager.
+    app = Flask(__name__, template_folder="templates", static_folder="static")
+    # Ephemeral runtime secret for flash cookies; primary auth uses ServerSessionManager.
     app.config["SECRET_KEY"] = config.dashboard_secret_key or secrets.token_hex(32)
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_SECURE"] = sess_mgr.secure_cookies
     app.config["MAX_CONTENT_LENGTH"] = 256 * 1024  # 256 KB strict cap for text dashboard requests
 
-    app.extensions["dashboard_deps"] = {
+    deps: dict[str, Any] = {
         "config": config,
         "db": database,
         "lifecycle": lifecycle,
-        "oauth_client": oauth,
-        "token_manager": tok_mgr,
-        "posts_client": client,
-        "scheduler": sched,
         "session_manager": sess_mgr,
         "login_throttle": throttle,
         "queries": queries,
+        "manual_mode": manual_mode,
     }
+    app.extensions["dashboard_deps"] = deps
 
     owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
     bp = Blueprint("dashboard", __name__)
@@ -132,7 +131,11 @@ def create_app(
     @bp.context_processor
     def _inject_shell_context() -> dict[str, Any]:
         sess = getattr(g, "auth_session", None)
-        conn_status = tok_mgr.get_connection_status() if sess is not None else None
+        conn_status = (
+            tok_mgr.get_connection_status()
+            if (sess is not None and not manual_mode and tok_mgr is not None)
+            else None
+        )
         counts = queries.get_bucket_counts() if sess is not None else None
         return {
             "current_user": sess.username if sess is not None else None,
@@ -140,6 +143,7 @@ def create_app(
             "app_timezone": config.app_timezone,
             "conn_status": conn_status,
             "nav_counts": counts,
+            "manual_mode": manual_mode,
         }
 
     # ------------------------------------------------------------------
@@ -259,23 +263,29 @@ def create_app(
         return resp
 
     # ------------------------------------------------------------------
-    # Dashboard Views
+    # Core Shared Draft & Audit Views
     # ------------------------------------------------------------------
     @bp.route("/", methods=["GET"])
     @owner_required
     def overview():
         bucket = (request.args.get("bucket") or "all").strip().lower()
-        valid_keys = {b[0] for b in BUCKET_DEFINITIONS}
+        valid_keys = {b[0] for b in visible_buckets}
         if bucket not in valid_keys:
             bucket = "all"
         drafts = queries.list_drafts(bucket=bucket)
         counts = queries.get_bucket_counts()
+        extra: dict[str, Any] = {}
+        if manual_mode and "manual_service" in deps:
+            msvc = deps["manual_service"]
+            extra["manual_upcoming"] = msvc.get_upcoming_scheduled_posts()
+            extra["manual_history_recent"] = msvc.get_publishing_history(limit=8)
         return render_template(
             "overview.html",
             bucket=bucket,
-            buckets=BUCKET_DEFINITIONS,
+            buckets=visible_buckets,
             counts=counts,
             drafts=drafts,
+            **extra,
         )
 
     @bp.route("/drafts/<int:draft_id>", methods=["GET"])
@@ -286,28 +296,29 @@ def create_app(
         detail = queries.get_draft_detail(draft_id, compare_v1=v1, compare_v2=v2)
         if detail is None:
             abort(404)
-        return render_template("draft_detail.html", **detail)
-
-    @bp.route("/ambiguous", methods=["GET"])
-    @owner_required
-    def ambiguous_queue():
-        items = queries.list_ambiguous_outcomes()
-        return render_template("ambiguous.html", items=items)
+        extra: dict[str, Any] = {"copy_payload": None, "manual_pub_history": []}
+        if manual_mode and "manual_service" in deps:
+            msvc = deps["manual_service"]
+            try:
+                extra["copy_payload"] = msvc.get_approved_copy_payload(draft_id=draft_id)
+            except Exception:
+                extra["copy_payload"] = None
+            extra["manual_pub_history"] = [
+                h for h in msvc.get_publishing_history(limit=25) if h["draft_id"] == draft_id
+            ]
+        return render_template("draft_detail.html", **detail, **extra)
 
     @bp.route("/history", methods=["GET"])
     @owner_required
     def history():
         data = queries.get_publishing_history_and_audit(limit=100)
-        return render_template("history.html", **data)
-
-    @bp.route("/connection", methods=["GET"])
-    @owner_required
-    def connection():
-        status = tok_mgr.get_connection_status()
-        return render_template("connection.html", status=status)
+        extra: dict[str, Any] = {}
+        if manual_mode and "manual_service" in deps:
+            extra["manual_history"] = deps["manual_service"].get_publishing_history(limit=100)
+        return render_template("history.html", **data, **extra)
 
     # ------------------------------------------------------------------
-    # Protected State-Changing Draft & Queue Actions (Session-Derived Actor)
+    # Core State-Changing Draft Actions (Session-Derived Actor)
     # ------------------------------------------------------------------
     @bp.route("/drafts/<int:draft_id>/edit", methods=["POST"])
     @owner_required
@@ -382,6 +393,481 @@ def create_app(
         except LifecycleError as exc:
             flash(str(exc), "error")
             return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    # ------------------------------------------------------------------
+    # Safe minimal HTTP error handlers
+    # ------------------------------------------------------------------
+    @app.errorhandler(403)
+    def _forbidden(_err):
+        return render_template("error.html", code=403, title="Forbidden", message="Access or security verification denied."), 403
+
+    @app.errorhandler(404)
+    def _not_found(_err):
+        return render_template("error.html", code=404, title="Not Found", message="The requested resource does not exist."), 404
+
+    return app, bp, deps
+
+
+def _wants_json_response() -> bool:
+    if request.is_json:
+        return True
+    accept = (request.headers.get("Accept") or "").lower()
+    return "application/json" in accept and "text/html" not in accept
+
+
+def create_manual_app(
+    config: ManualConfig,
+    *,
+    db: Optional[Database] = None,
+    session_manager: Optional[ServerSessionManager] = None,
+    login_throttle: Optional[LoginThrottle] = None,
+    force_secure_cookies: Optional[bool] = None,
+) -> Flask:
+    """Application factory for the standalone Manual Publishing Edition.
+
+    Strictly omits LinkedIn OAuth, encrypted token management, LinkedIn API
+    client initialization, and automated scheduler loops.
+    """
+    from ..manual_service import (
+        ManualConfirmationError,
+        ManualPublishingService,
+        ManualScheduleError,
+    )
+
+    app, bp, deps = _build_core_dashboard(
+        config,
+        db=db,
+        session_manager=session_manager,
+        login_throttle=login_throttle,
+        force_secure_cookies=force_secure_cookies,
+        manual_mode=True,
+        tok_mgr=None,
+    )
+    database: Database = deps["db"]
+    lifecycle: PostLifecycleService = deps["lifecycle"]
+    queries: DashboardQueries = deps["queries"]
+    sess_mgr: ServerSessionManager = deps["session_manager"]
+    owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
+    manual_svc = ManualPublishingService(
+        database,
+        default_timezone=config.app_timezone,
+        lifecycle=lifecycle,
+    )
+    deps["manual_service"] = manual_svc
+
+    def _extract_local_datetime(iso_key: str, date_key: str, time_key: str) -> str:
+        direct = _request_value(iso_key).strip()
+        if direct:
+            return direct
+        date_part = _request_value(date_key).strip()
+        time_part = _request_value(time_key).strip()
+        if not date_part and not time_part:
+            return ""
+        if not date_part or not time_part:
+            return "incomplete-date-or-time"
+        normalized_time = f"{time_part}:00" if len(time_part) == 5 else time_part
+        return f"{date_part}T{normalized_time}"
+
+    @bp.route("/drafts/new", methods=["GET", "POST"])
+    @owner_required
+    def manual_new_draft():
+        if request.method == "GET":
+            return render_template("manual_new_draft.html")
+
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+
+        title = _request_value("title").strip()
+        topic = _request_value("topic").strip()
+        target_audience = _request_value("target_audience").strip()
+        content_text = _request_value("content_text")
+        hook_text = _request_value("hook_text").strip()
+        cta_text = _request_value("cta_text").strip()
+        workflow_action = _request_value("workflow_action", "raw").strip().lower()
+
+        try:
+            created = manual_svc.create_draft(
+                title=title,
+                topic=topic,
+                source_skill="manual-studio",
+                target_audience=target_audience,
+                content_text=content_text,
+                hook_text=hook_text,
+                cta_text=cta_text,
+                created_by=owner,
+            )
+            draft_id = int(created["draft_id"])
+
+            if workflow_action == "humanize_audit":
+                manual_svc.record_humanized(
+                    draft_id=draft_id,
+                    content_text=content_text,
+                    hook_text=hook_text,
+                    cta_text=cta_text,
+                    actor=owner,
+                )
+                audit_res = manual_svc.analyze_draft_quality(content_text)
+                manual_svc.record_quality_checked(
+                    draft_id=draft_id,
+                    content_text=content_text,
+                    audit_report=audit_res,
+                    submit_for_approval=bool(audit_res["passed"]),
+                    actor=owner,
+                )
+                if audit_res["passed"]:
+                    msg = f"Saved Draft #{draft_id} and moved it to PENDING_APPROVAL."
+                    if audit_res["warnings"]:
+                        msg += " Advisories: " + "; ".join(audit_res["warnings"])
+                    flash(msg, "success")
+                else:
+                    flash(
+                        f"Saved Draft #{draft_id} at QUALITY_CHECKED, but blocking issues must be fixed before submission: "
+                        + "; ".join(audit_res["warnings"]),
+                        "error",
+                    )
+            else:
+                flash(
+                    f"Saved Draft #{draft_id} in GENERATED state. Complete humanization and quality checks before approval.",
+                    "success",
+                )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return (
+                render_template(
+                    "manual_new_draft.html",
+                    form_data={
+                        "title": title,
+                        "topic": topic,
+                        "target_audience": target_audience,
+                        "content_text": content_text,
+                        "hook_text": hook_text,
+                        "cta_text": cta_text,
+                        "workflow_action": workflow_action,
+                    },
+                ),
+                400,
+            )
+
+    @bp.route("/drafts/<int:draft_id>/humanize", methods=["POST"])
+    @owner_required
+    def manual_humanize_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        content_text = _request_value("content_text")
+        hook_text = _request_value("hook_text").strip()
+        cta_text = _request_value("cta_text").strip()
+
+        try:
+            manual_svc.record_humanized(
+                draft_id=draft_id,
+                content_text=content_text,
+                hook_text=hook_text,
+                cta_text=cta_text,
+                actor=owner,
+            )
+            flash("Recorded humanized version. Next: run local quality checks.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/quality-check", methods=["POST"])
+    @owner_required
+    def manual_quality_check_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        detail = queries.get_draft_detail(draft_id)
+        if detail is None or detail["current_version"] is None:
+            abort(404)
+
+        text_to_check = detail["current_version"]["content_text"]
+        audit_res = manual_svc.analyze_draft_quality(text_to_check)
+        try:
+            res = manual_svc.record_quality_checked(
+                draft_id=draft_id,
+                content_text=text_to_check,
+                audit_report=audit_res,
+                submit_for_approval=bool(audit_res["passed"]),
+                actor=owner,
+            )
+            if audit_res["passed"]:
+                flash(f"Quality check passed ({res['state']}). Ready for owner approval.", "success")
+            else:
+                flash(
+                    "Quality audit recorded issues that block submission: " + "; ".join(audit_res["warnings"]),
+                    "error",
+                )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/submit-approval", methods=["POST"])
+    @owner_required
+    def manual_submit_for_approval(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        detail = queries.get_draft_detail(draft_id)
+        if detail is None or detail["current_version"] is None:
+            abort(404)
+
+        audit_res = manual_svc.analyze_draft_quality(detail["current_version"]["content_text"])
+        if not audit_res["passed"]:
+            flash("Cannot submit for approval until quality issues are resolved: " + "; ".join(audit_res["warnings"]), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+        try:
+            lifecycle.submit_for_approval(draft_id=draft_id, actor=owner)
+            flash("Submitted current version for owner approval.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/approved-copy", methods=["GET"])
+    @owner_required
+    def manual_approved_copy_json(draft_id: int):
+        try:
+            payload = manual_svc.get_approved_copy_payload(draft_id=draft_id)
+            return jsonify({"ok": True, **payload}), 200
+        except (ManualConfirmationError, LifecycleError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @bp.route("/calendar", methods=["GET"])
+    @owner_required
+    def manual_calendar():
+        year = request.args.get("year", type=int)
+        month = request.args.get("month", type=int)
+        view = (request.args.get("view") or "month").strip().lower()
+        focus_date = (request.args.get("date") or "").strip() or None
+        cal_data = manual_svc.get_calendar_data(
+            year=year,
+            month=month,
+            view=view,
+            focus_date=focus_date,
+        )
+        return render_template("manual_calendar.html", cal=cal_data)
+
+    @bp.route("/drafts/<int:draft_id>/schedule", methods=["POST"])
+    @owner_required
+    def manual_schedule_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        scheduled_local = _extract_local_datetime(
+            "scheduled_for_local", "scheduled_date", "scheduled_time"
+        )
+        tz_override = _request_value("scheduled_timezone").strip() or config.app_timezone
+
+        try:
+            res = manual_svc.schedule_draft(
+                draft_id=draft_id,
+                scheduled_for_local=scheduled_local,
+                scheduled_timezone=tz_override,
+                actor=owner,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(
+                f"Scheduled manual reminder in {res['timezone']} ({res['local_display']}).",
+                "success",
+            )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except (ManualScheduleError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/queue/<int:queue_id>/reschedule", methods=["POST"])
+    @owner_required
+    def manual_reschedule_queue(queue_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        scheduled_local = _extract_local_datetime(
+            "scheduled_for_local", "scheduled_date", "scheduled_time"
+        )
+        tz_override = _request_value("scheduled_timezone").strip() or config.app_timezone
+
+        try:
+            res = manual_svc.reschedule_scheduled_draft(
+                queue_id=queue_id,
+                scheduled_for_local=scheduled_local,
+                scheduled_timezone=tz_override,
+                actor=owner,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(
+                f"Rescheduled manual slot #{queue_id} ({res['local_display']}).",
+                "success",
+            )
+            return redirect(request.referrer or url_for("dashboard.manual_calendar"))
+        except (ManualScheduleError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(request.referrer or url_for("dashboard.manual_calendar")), 400
+
+    @bp.route("/queue/<int:queue_id>/cancel", methods=["POST"])
+    @owner_required
+    def manual_cancel_queue(queue_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        reason = _request_value("reason", "Cancelled by owner from Manual Studio")
+
+        try:
+            res = manual_svc.cancel_scheduled_draft(
+                queue_id=queue_id,
+                actor=owner,
+                reason=reason,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(f"Cancelled scheduled slot #{queue_id}.", "success")
+            return redirect(request.referrer or url_for("dashboard.overview"))
+        except LifecycleError as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(request.referrer or url_for("dashboard.overview")), 400
+
+    @bp.route("/drafts/<int:draft_id>/confirm-published", methods=["POST"])
+    @owner_required
+    def manual_confirm_published(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+
+        confirmed = _request_value("confirm_published").strip().lower() in ("yes", "true", "1")
+        if not confirmed:
+            msg = "Explicit manual publication confirmation is required."
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": msg}), 400
+            flash(msg, "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+        manual_post_url = _request_value("manual_post_url").strip() or None
+        published_at_local = _extract_local_datetime(
+            "published_at_local", "published_date", "published_time"
+        ) or None
+        published_tz = _request_value("published_timezone").strip() or config.app_timezone
+        note = _request_value("note").strip()
+
+        try:
+            res = manual_svc.confirm_manual_published(
+                draft_id=draft_id,
+                actor=owner,
+                manual_post_url=manual_post_url,
+                published_at_local=published_at_local,
+                published_timezone=published_tz,
+                note=note,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(f"Recorded manual LinkedIn publication by {owner}.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except (ManualConfirmationError, ManualScheduleError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/record-missed", methods=["POST"])
+    @owner_required
+    def manual_record_missed(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        reason = _request_value("reason").strip()
+        missed_raw = _request_value("missed", "true").strip().lower()
+        missed = missed_raw in ("yes", "true", "1")
+        queue_id_raw = _request_value("queue_id").strip()
+        queue_id = int(queue_id_raw) if queue_id_raw.isdigit() else None
+
+        try:
+            res = manual_svc.record_manual_failure(
+                draft_id=draft_id,
+                actor=owner,
+                reason=reason,
+                missed=missed,
+                queue_id=queue_id,
+            )
+            if _wants_json_response():
+                return jsonify({"ok": True, **res}), 200
+            flash(f"Recorded manual status {res['error_code']}.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except (ManualConfirmationError, LifecycleError) as exc:
+            if _wants_json_response():
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    app.register_blueprint(bp)
+    return app
+
+
+def create_app(
+    config: BackendConfig,
+    *,
+    db: Optional[Database] = None,
+    oauth_client: Optional[LinkedInOAuthClient] = None,
+    token_manager: Optional[TokenManager] = None,
+    posts_client: Optional[LinkedInPostsClient] = None,
+    scheduler: Optional[PublishScheduler] = None,
+    session_manager: Optional[ServerSessionManager] = None,
+    login_throttle: Optional[LoginThrottle] = None,
+    force_secure_cookies: Optional[bool] = None,
+) -> Flask:
+    """Application factory for the Automated Publishing Edition Flask console."""
+    from ..oauth import LinkedInOAuthClient, OAuthError
+    from ..publisher import LinkedInPostsClient
+    from ..scheduler import PublishScheduler, ScheduleValidationError, SchedulerError, resolve_schedule_utc
+    from ..token_manager import TokenManager
+
+    database = db or Database(config.sqlite_db_path)
+    database.initialize()
+    oauth = oauth_client or LinkedInOAuthClient(config, database)
+    tok_mgr = token_manager or TokenManager(config, database, oauth_client=oauth)
+    client = posts_client or LinkedInPostsClient(config)
+    lifecycle = PostLifecycleService(database)
+    sched = scheduler or PublishScheduler(
+        config=config,
+        db=database,
+        token_manager=tok_mgr,
+        posts_client=client,
+        lifecycle=lifecycle,
+    )
+
+    app, bp, deps = _build_core_dashboard(
+        config,
+        db=database,
+        session_manager=session_manager,
+        login_throttle=login_throttle,
+        force_secure_cookies=force_secure_cookies,
+        manual_mode=False,
+        tok_mgr=tok_mgr,
+    )
+    deps.update(
+        {
+            "oauth_client": oauth,
+            "token_manager": tok_mgr,
+            "posts_client": client,
+            "scheduler": sched,
+        }
+    )
+    sess_mgr: ServerSessionManager = deps["session_manager"]
+    owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
+    queries: DashboardQueries = deps["queries"]
+
+    @bp.route("/ambiguous", methods=["GET"])
+    @owner_required
+    def ambiguous_queue():
+        items = queries.list_ambiguous_outcomes()
+        return render_template("ambiguous.html", items=items)
+
+    @bp.route("/connection", methods=["GET"])
+    @owner_required
+    def connection():
+        status = tok_mgr.get_connection_status()
+        return render_template("connection.html", status=status)
 
     @bp.route("/drafts/<int:draft_id>/schedule", methods=["POST"])
     @owner_required
@@ -471,9 +957,6 @@ def create_app(
             flash(str(exc), "error")
             return redirect(url_for("dashboard.ambiguous_queue")), 400
 
-    # ------------------------------------------------------------------
-    # LinkedIn Personal Account OAuth Connect / Callback / Disconnect
-    # ------------------------------------------------------------------
     @bp.route("/linkedin/connect", methods=["POST"])
     @owner_required
     def linkedin_connect():
@@ -510,17 +993,6 @@ def create_app(
         tok_mgr.disconnect(actor=owner)
         flash("Disconnected personal LinkedIn account and wiped local encrypted credentials.", "success")
         return redirect(url_for("dashboard.connection"))
-
-    # ------------------------------------------------------------------
-    # Safe minimal HTTP error handlers
-    # ------------------------------------------------------------------
-    @app.errorhandler(403)
-    def _forbidden(_err):
-        return render_template("error.html", code=403, title="Forbidden", message="Access or security verification denied."), 403
-
-    @app.errorhandler(404)
-    def _not_found(_err):
-        return render_template("error.html", code=404, title="Not Found", message="The requested resource does not exist."), 404
 
     app.register_blueprint(bp)
     return app
