@@ -1,7 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Drafts & Queue — LinkedIn Approval Console{% endblock %}
+{% block title %}
+  {{ 'Dashboard — Manual Publishing Studio' if manual_mode else 'Drafts & Queue — LinkedIn Approval Console' }}
+{% endblock %}
 {% block content %}
-<h1 style="margin-top:0; font-size: 1.3rem;">Content Lifecycle Overview</h1>
+<div class="row-actions" style="justify-content: space-between; margin-bottom: 0.75rem;">
+  <h1 style="margin:0; font-size: 1.35rem;">
+    {{ 'Manual Publishing Studio' if manual_mode else 'Content Lifecycle Overview' }}
+  </h1>
+  {% if manual_mode %}
+  <div class="row-actions">
+    <a href="{{ url_for('dashboard.manual_new_draft') }}" class="btn">+ New Draft</a>
+    <a href="{{ url_for('dashboard.manual_calendar') }}" class="btn btn-secondary">Content Calendar</a>
+    <a href="{{ url_for('dashboard.history') }}" class="btn btn-secondary">Publishing History</a>
+  </div>
+  {% endif %}
+</div>
 
 <div class="grid-cards">
   {% for key, label, _ in buckets %}
@@ -12,9 +25,67 @@
   {% endfor %}
 </div>
 
+{% if manual_mode %}
+<div class="card panel-highlight">
+  <div class="row-actions" style="justify-content: space-between; margin-bottom: 0.6rem;">
+    <h2 style="margin:0; font-size: 1.05rem;">Upcoming Scheduled Posts ({{ app_timezone }})</h2>
+    <a href="{{ url_for('dashboard.manual_calendar') }}">Open Full Calendar &rarr;</a>
+  </div>
+  <p style="font-size: 0.84rem; color: var(--muted); margin-top: 0;">
+    Scheduled times are reminder slots only. Nothing is ever published automatically to LinkedIn; confirm publication manually after posting.
+  </p>
+  {% if manual_upcoming %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Draft</th>
+          <th>Scheduled ({{ app_timezone }})</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for up in manual_upcoming %}
+        <tr>
+          <td>
+            <a href="{{ url_for('dashboard.draft_detail', draft_id=up.draft_id) }}">
+              <strong>{{ up.title or ('Draft #' ~ up.draft_id) }}</strong>
+            </a>
+            <div style="font-size:0.82rem; color: var(--muted);">{{ up.content_text[:120] }}{{ '...' if up.content_text|length > 120 else '' }}</div>
+          </td>
+          <td>
+            <strong>{{ up.scheduled_local_display }}</strong>
+            <div class="mono" style="color: var(--muted);">{{ up.scheduled_for_utc }}</div>
+          </td>
+          <td>
+            {% if up.is_overdue %}
+              <span class="badge badge-OVERDUE">OVERDUE — Awaiting Confirmation</span>
+            {% else %}
+              <span class="badge badge-QUEUED">QUEUED</span>
+            {% endif %}
+          </td>
+          <td>
+            <a href="{{ url_for('dashboard.draft_detail', draft_id=up.draft_id) }}" class="btn btn-secondary">Copy &amp; Confirm</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted); margin-bottom: 0;">No upcoming scheduled manual posts. Approve a draft to schedule a publishing slot.</p>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="card">
   <h2 style="margin-top:0; font-size: 1.05rem;">
-    {% for key, label, _ in buckets %}{% if key == bucket %}{{ label }}{% endif %}{% endfor %}
+    {% if manual_mode and bucket == 'all' %}
+      Recently Modified Drafts
+    {% else %}
+      {% for key, label, _ in buckets %}{% if key == bucket %}{{ label }}{% endif %}{% endfor %}
+    {% endif %}
   </h2>
   {% if drafts %}
   <div class="table-wrap">
@@ -41,7 +112,7 @@
               <span class="badge">v{{ item.version_number }} ({{ item.version_stage }})</span>
             {% endif %}
             <div style="font-size:0.84rem; color: var(--muted); margin-top:0.25rem;">{{ item.preview_text }}</div>
-            {% if item.linkedin_post_urn %}
+            {% if not manual_mode and item.linkedin_post_urn %}
               <div class="mono" style="margin-top:0.2rem;">URN: {{ item.linkedin_post_urn }}</div>
             {% endif %}
             {% if item.last_error %}

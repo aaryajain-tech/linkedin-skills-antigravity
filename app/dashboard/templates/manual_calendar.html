@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% block title %}Content Calendar — Manual Publishing Studio{% endblock %}
+{% block content %}
+<div class="row-actions" style="justify-content: space-between; margin-bottom: 0.75rem;">
+  <div>
+    <h1 style="margin: 0; font-size: 1.35rem;">Manual Content Calendar ({{ cal.timezone }})</h1>
+    <div style="font-size: 0.85rem; color: var(--muted);">
+      Showing dates and times in <strong>{{ cal.timezone }}</strong>. Today: {{ cal.today_iso }}
+    </div>
+  </div>
+  <div class="row-actions">
+    <a href="{{ url_for('dashboard.manual_new_draft') }}" class="btn">+ New Draft</a>
+    <a href="{{ url_for('dashboard.overview', bucket='approved') }}" class="btn btn-secondary">Schedule Approved Draft</a>
+  </div>
+</div>
+
+<div class="flash" style="background: #eef6ff; border: 1px solid #b7d7f7; color: #153e75;">
+  <strong>Manual Reminder Notice:</strong> Scheduled slots organize your publishing plan. Manual Studio never auto-publishes when a scheduled time passes; overdue posts remain marked as awaiting your manual confirmation.
+</div>
+
+<div class="grid-cards">
+  <div class="stat-card"><div class="stat-num">{{ cal.counts.scheduled }}</div><div class="stat-label">Scheduled Reminders</div></div>
+  <div class="stat-card"><div class="stat-num">{{ cal.counts.overdue }}</div><div class="stat-label">Overdue (Awaiting Confirm)</div></div>
+  <div class="stat-card"><div class="stat-num">{{ cal.counts.published }}</div><div class="stat-label">Confirmed Published</div></div>
+  <div class="stat-card"><div class="stat-num">{{ cal.counts.cancelled }}</div><div class="stat-label">Cancelled</div></div>
+  <div class="stat-card"><div class="stat-num">{{ cal.counts.failed }}</div><div class="stat-label">Missed / Failed</div></div>
+</div>
+
+<div class="card">
+  <div class="row-actions" style="justify-content: space-between; margin-bottom: 0.85rem;">
+    <div class="row-actions">
+      {% if cal.view == 'week' %}
+        <a href="{{ url_for('dashboard.manual_calendar', view='week', date=cal.prev_week_iso) }}" class="btn btn-secondary">&larr; Prev Week</a>
+        <strong style="padding: 0 0.4rem;">Week of {{ cal.week_days[0].label }}</strong>
+        <a href="{{ url_for('dashboard.manual_calendar', view='week', date=cal.next_week_iso) }}" class="btn btn-secondary">Next Week &rarr;</a>
+      {% else %}
+        <a href="{{ url_for('dashboard.manual_calendar', view=cal.view, year=cal.prev_year, month=cal.prev_month) }}" class="btn btn-secondary">&larr; Prev Month</a>
+        <strong style="padding: 0 0.4rem; font-size: 1.05rem;">{{ cal.month_name }}</strong>
+        <a href="{{ url_for('dashboard.manual_calendar', view=cal.view, year=cal.next_year, month=cal.next_month) }}" class="btn btn-secondary">Next Month &rarr;</a>
+      {% endif %}
+      <a href="{{ url_for('dashboard.manual_calendar', view=cal.view) }}" class="btn btn-secondary">Today</a>
+    </div>
+    <div class="row-actions">
+      <a href="{{ url_for('dashboard.manual_calendar', view='month', year=cal.year, month=cal.month) }}"
+         class="btn {{ '' if cal.view == 'month' else 'btn-secondary' }}">Monthly View</a>
+      <a href="{{ url_for('dashboard.manual_calendar', view='week', date=cal.focus_date_iso) }}"
+         class="btn {{ '' if cal.view == 'week' else 'btn-secondary' }}">Weekly View</a>
+      <a href="{{ url_for('dashboard.manual_calendar', view='agenda', year=cal.year, month=cal.month) }}"
+         class="btn {{ '' if cal.view == 'agenda' else 'btn-secondary' }}">Agenda View</a>
+    </div>
+  </div>
+
+  {% if cal.view == 'month' %}
+  <div class="cal-grid" style="margin-bottom: 0.35rem;">
+    <div class="cal-head">Mon</div>
+    <div class="cal-head">Tue</div>
+    <div class="cal-head">Wed</div>
+    <div class="cal-head">Thu</div>
+    <div class="cal-head">Fri</div>
+    <div class="cal-head">Sat</div>
+    <div class="cal-head">Sun</div>
+  </div>
+  <div class="cal-grid">
+    {% for week in cal.month_weeks %}
+      {% for day in week %}
+      <div class="cal-cell {{ '' if day.in_month else 'outside' }} {{ 'today' if day.is_today else '' }}">
+        <div class="cal-day-num">
+          {{ day.day }} {% if day.is_today %}<span class="badge">Today</span>{% endif %}
+        </div>
+        {% for ev in day.events %}
+        <a href="{{ url_for('dashboard.draft_detail', draft_id=ev.draft_id) }}"
+           class="cal-event cal-event-{{ ev.calendar_status }}">
+          <strong>{{ ev.event_time }}</strong> · {{ ev.title }}
+          <div><span class="badge badge-{{ ev.calendar_status }}">{{ ev.status_label }}</span></div>
+        </a>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    {% endfor %}
+  </div>
+
+  {% elif cal.view == 'week' %}
+  <div class="week-grid">
+    {% for wd in cal.week_days %}
+    <div class="cal-cell {{ 'today' if wd.is_today else '' }}">
+      <div class="cal-day-num">
+        {{ wd.day_name }}, {{ wd.label }} {% if wd.is_today %}<span class="badge">Today</span>{% endif %}
+      </div>
+      {% if wd.events %}
+        {% for ev in wd.events %}
+        <a href="{{ url_for('dashboard.draft_detail', draft_id=ev.draft_id) }}"
+           class="cal-event cal-event-{{ ev.calendar_status }}">
+          <strong>{{ ev.event_time }} ({{ cal.timezone }})</strong>
+          <div><strong>{{ ev.title }}</strong></div>
+          <div style="color: var(--muted);">{{ ev.preview }}</div>
+          <div style="margin-top: 0.25rem;"><span class="badge badge-{{ ev.calendar_status }}">{{ ev.status_label }}</span></div>
+        </a>
+        {% endfor %}
+      {% else %}
+        <div style="font-size: 0.78rem; color: var(--muted);">No scheduled posts</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Upcoming &amp; Overdue Agenda ({{ cal.timezone }})</h2>
+  {% if cal.agenda_upcoming %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date &amp; Time ({{ cal.timezone }})</th>
+          <th>Draft</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in cal.agenda_upcoming %}
+        <tr>
+          <td>
+            <strong>{{ ev.event_display }}</strong>
+            <div class="mono" style="color: var(--muted);">{{ ev.event_utc }}</div>
+          </td>
+          <td>
+            <a href="{{ url_for('dashboard.draft_detail', draft_id=ev.draft_id) }}"><strong>{{ ev.title }}</strong></a>
+            <div style="font-size: 0.82rem; color: var(--muted);">{{ ev.preview }}</div>
+          </td>
+          <td><span class="badge badge-{{ ev.calendar_status }}">{{ ev.status_label }}</span></td>
+          <td>
+            <a href="{{ url_for('dashboard.draft_detail', draft_id=ev.draft_id) }}" class="btn btn-secondary">Open Draft</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No upcoming or overdue scheduled posts in the queue.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Published, Missed &amp; Cancelled Entries</h2>
+  {% if cal.agenda_history %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date &amp; Time ({{ cal.timezone }})</th>
+          <th>Draft</th>
+          <th>Outcome</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ev in cal.agenda_history %}
+        <tr>
+          <td>{{ ev.event_display }}</td>
+          <td><a href="{{ url_for('dashboard.draft_detail', draft_id=ev.draft_id) }}"><strong>{{ ev.title }}</strong></a></td>
+          <td><span class="badge badge-{{ ev.calendar_status }}">{{ ev.status_label }}</span></td>
+          <td>
+            {% if ev.manual_post_url %}
+              <a href="{{ ev.manual_post_url }}" target="_blank" rel="noopener noreferrer">View LinkedIn Post</a>
+            {% elif ev.last_error %}
+              <span style="color: var(--err-fg); font-size: 0.85rem;">{{ ev.last_error }}</span>
+            {% else %}
+              <span style="color: var(--muted);">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p style="color: var(--muted);">No past calendar outcomes recorded yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

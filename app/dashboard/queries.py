@@ -27,6 +27,19 @@ BUCKET_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("archived", "Rejected / Cancelled", ("REJECTED", "CANCELLED")),
 )
 
+MANUAL_BUCKET_DEFINITIONS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("all", "Total Drafts", ()),
+    ("pending", "Awaiting Approval", ("PENDING_APPROVAL", "EDITED")),
+    ("generated", "Raw Drafts", ("GENERATED",)),
+    ("ready_review", "Humanized / Audited", ("HUMANIZED", "QUALITY_CHECKED")),
+    ("approved", "Approved", ("APPROVED",)),
+    ("scheduled", "Scheduled", ("QUEUED",)),
+    ("published", "Published", ("PUBLISHED",)),
+    ("rejected", "Rejected", ("REJECTED",)),
+    ("failed", "Missed / Failed", ("FAILED",)),
+    ("cancelled", "Cancelled", ("CANCELLED",)),
+)
+
 
 def format_ist(utc_iso: Optional[str], tz_name: str = "Asia/Kolkata") -> str:
     """Convert UTC ISO string into human-readable local schedule display."""
@@ -90,6 +103,8 @@ class DashboardQueries:
             "published": state_counts.get("PUBLISHED", 0),
             "failed": state_counts.get("FAILED", 0),
             "ambiguous": int(ambiguous_count),
+            "rejected": state_counts.get("REJECTED", 0),
+            "cancelled": state_counts.get("CANCELLED", 0),
             "archived": state_counts.get("REJECTED", 0) + state_counts.get("CANCELLED", 0),
         }
 
@@ -139,6 +154,10 @@ class DashboardQueries:
             elif selected == "failed" and d_state != "FAILED":
                 continue
             elif selected == "ambiguous" and q_status != "AMBIGUOUS_TIMEOUT":
+                continue
+            elif selected == "rejected" and d_state != "REJECTED":
+                continue
+            elif selected == "cancelled" and d_state != "CANCELLED":
                 continue
             elif selected == "archived" and d_state not in ("REJECTED", "CANCELLED"):
                 continue
@@ -191,8 +210,16 @@ class DashboardQueries:
                     (draft_id,),
                 ).fetchall()
             ]
+            now_utc = datetime.now(timezone.utc)
             for q in queue_rows:
                 q["scheduled_ist"] = format_ist(q.get("scheduled_for_utc"), self.tz_name)
+                try:
+                    sched_dt = datetime.fromisoformat(q["scheduled_for_utc"])
+                    if sched_dt.tzinfo is None:
+                        sched_dt = sched_dt.replace(tzinfo=timezone.utc)
+                    q["is_overdue"] = q.get("status") == "QUEUED" and sched_dt.astimezone(timezone.utc) <= now_utc
+                except (TypeError, ValueError):
+                    q["is_overdue"] = False
                 q["attempts"] = [
                     dict(att)
                     for att in conn.execute(
@@ -206,6 +233,10 @@ class DashboardQueries:
         current_ver = next((v for v in versions if v["id"] == draft_row["current_version_id"]), versions[0] if versions else None)
         active_approval = next((a for a in approvals if a["is_active"] == 1 and a["decision"] == "APPROVED"), None)
         latest_queue = queue_rows[0] if queue_rows else None
+        has_humanized = any(v.get("stage") == "HUMANIZED" for v in versions)
+        quality_version = next((v for v in versions if v.get("stage") == "QUALITY_CHECKED"), None)
+        has_quality_checked = quality_version is not None
+        latest_quality_report = quality_version.get("audit_report") if quality_version else None
 
         by_num = {v["version_number"]: v for v in versions}
         nums_asc = sorted(by_num.keys())
@@ -238,6 +269,9 @@ class DashboardQueries:
             "compare_v1": v1_obj,
             "compare_v2": v2_obj,
             "diff_rows": diff_rows,
+            "has_humanized": has_humanized,
+            "has_quality_checked": has_quality_checked,
+            "latest_quality_report": latest_quality_report,
         }
 
     def list_ambiguous_outcomes(self) -> list[dict[str, Any]]:

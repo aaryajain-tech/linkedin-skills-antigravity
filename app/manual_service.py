@@ -11,8 +11,10 @@ Strictly isolated from Automated Edition modules:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import calendar
+from datetime import date, datetime, timedelta, timezone
 import json
+import re
 from typing import Any, Optional
 from urllib.parse import urlparse
 import uuid
@@ -938,4 +940,258 @@ class ManualPublishingService:
             "error_code": error_code,
             "reason": cleaned_reason,
             "recorded_by": owner,
+        }
+
+    # ------------------------------------------------------------------
+    # Stage 3 Dashboard Support: Deterministic Quality Audit & Calendar
+    # ------------------------------------------------------------------
+    def analyze_draft_quality(self, content_text: str) -> dict[str, Any]:
+        """Run deterministic offline readability & integrity checks (no fabrication)."""
+        normalized = (content_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        char_count = len(normalized)
+        words = normalized.split()
+        word_count = len(words)
+        paragraphs = [p for p in normalized.split("\n\n") if p.strip()]
+        sentences = [s for s in re.split(r"[.!?]+", normalized) if s.strip()]
+        hashtags = re.findall(r"(?<!\w)#\w+", normalized)
+
+        placeholders = re.findall(
+            r"(\[[^\]]*(?:insert|placeholder|todo|tbd|your\b)[^\]]*\]|\{\{[^}]+\}\}|\b(?:TODO|TBD)\b)",
+            normalized,
+            flags=re.IGNORECASE,
+        )
+        ai_phrases = (
+            "delve into",
+            "in today's fast-paced",
+            "unlock the power",
+            "game-changer",
+            "let's unpack",
+            "tapestry",
+        )
+        lowered = normalized.lower()
+        cliche_hits = [p for p in ai_phrases if p in lowered]
+
+        warnings: list[str] = []
+        if char_count == 0:
+            warnings.append("Draft content cannot be empty.")
+        if char_count > 3000:
+            warnings.append(f"Post exceeds LinkedIn 3,000-character limit ({char_count} chars).")
+        if len(hashtags) > 5:
+            warnings.append(f"High hashtag count ({len(hashtags)}); consider 0-3 relevant tags.")
+        if cliche_hits:
+            warnings.append("Generic phrasing detected: " + ", ".join(cliche_hits))
+        if placeholders:
+            warnings.append("Unresolved placeholders detected.")
+
+        passed = char_count > 0 and char_count <= 3000 and not placeholders
+        return {
+            "passed": passed,
+            "char_count": char_count,
+            "word_count": word_count,
+            "paragraph_count": len(paragraphs),
+            "sentence_count": len(sentences),
+            "hashtag_count": len(hashtags),
+            "cliche_hits": cliche_hits,
+            "unresolved_placeholders": list(dict.fromkeys(placeholders)),
+            "warnings": warnings,
+        }
+
+    def get_calendar_data(
+        self,
+        *,
+        year: Optional[int] = None,
+        month: Optional[int] = None,
+        view: str = "month",
+        focus_date: Optional[str] = None,
+        tz_name: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> dict[str, Any]:
+        """Build real-DB monthly grid, 7-day week view, and chronological agenda."""
+        display_tz = validate_timezone_name(tz_name or self.default_timezone)
+        tz = ZoneInfo(display_tz)
+        current_utc = _utc_now(now)
+        today_local = current_utc.astimezone(tz).date()
+
+        sel_year = int(year) if year is not None else today_local.year
+        sel_month = int(month) if month is not None else today_local.month
+        if sel_month < 1 or sel_month > 12 or sel_year < 1970 or sel_year > 2100:
+            sel_year, sel_month = today_local.year, today_local.month
+
+        clean_view = (view or "month").strip().lower()
+        if clean_view not in ("month", "week", "agenda"):
+            clean_view = "month"
+
+        focus_dt = date(sel_year, sel_month, 1)
+        if focus_date:
+            try:
+                focus_dt = date.fromisoformat(focus_date.strip())
+            except ValueError:
+                focus_dt = date(sel_year, sel_month, 1)
+        elif sel_year == today_local.year and sel_month == today_local.month:
+            focus_dt = today_local
+
+        with self.db.read() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    pq.id AS queue_id, pq.draft_id, pq.status AS queue_status,
+                    pq.scheduled_for_utc, pq.scheduled_timezone, pq.last_error,
+                    pq.updated_at,
+                    d.title, d.topic, d.current_state AS draft_state,
+                    cv.version_number, cv.content_text
+                FROM publish_queue pq
+                JOIN drafts d ON d.id = pq.draft_id
+                LEFT JOIN content_versions cv ON cv.id = pq.version_id
+                ORDER BY pq.scheduled_for_utc ASC, pq.id ASC
+                """
+            ).fetchall()
+
+            pub_audits = conn.execute(
+                """
+                SELECT entity_id, details_json, actor
+                FROM audit_log
+                WHERE entity_type = 'draft' AND event_type = 'manual.published_confirmed'
+                ORDER BY id DESC
+                """
+            ).fetchall()
+
+        audit_by_draft: dict[int, dict[str, Any]] = {}
+        for a in pub_audits:
+            try:
+                did = int(a["entity_id"])
+            except (TypeError, ValueError):
+                continue
+            if did not in audit_by_draft:
+                try:
+                    parsed = json.loads(a["details_json"] or "{}")
+                except (TypeError, ValueError):
+                    parsed = {}
+                parsed["_actor"] = a["actor"]
+                audit_by_draft[did] = parsed
+
+        events_by_date: dict[str, list[dict[str, Any]]] = {}
+        agenda_upcoming: list[dict[str, Any]] = []
+        agenda_history: list[dict[str, Any]] = []
+        counts = {"scheduled": 0, "overdue": 0, "published": 0, "cancelled": 0, "failed": 0}
+
+        for r in rows:
+            item = dict(r)
+            q_status = item["queue_status"]
+            draft_id = int(item["draft_id"])
+            pub_meta = audit_by_draft.get(draft_id, {})
+
+            if q_status == "PUBLISHED" and pub_meta.get("published_at_utc"):
+                event_utc_str = pub_meta["published_at_utc"]
+                event_tz_str = pub_meta.get("published_timezone") or display_tz
+            else:
+                event_utc_str = item["scheduled_for_utc"]
+                event_tz_str = item.get("scheduled_timezone") or display_tz
+
+            utc_dt = _parse_iso_utc(event_utc_str)
+            local_dt = utc_dt.astimezone(ZoneInfo(validate_timezone_name(event_tz_str)))
+            display_dt = utc_dt.astimezone(tz)
+            local_date_iso = display_dt.date().isoformat()
+            is_overdue = q_status == "QUEUED" and utc_dt <= current_utc
+
+            if q_status == "QUEUED":
+                if is_overdue:
+                    cal_status = "OVERDUE"
+                    status_label = "Overdue — Awaiting Manual Confirmation"
+                    counts["overdue"] += 1
+                else:
+                    cal_status = "QUEUED"
+                    status_label = "Scheduled"
+                counts["scheduled"] += 1
+            elif q_status == "PUBLISHED":
+                cal_status = "PUBLISHED"
+                status_label = "Published"
+                counts["published"] += 1
+            elif q_status == "CANCELLED":
+                cal_status = "CANCELLED"
+                status_label = "Cancelled"
+                counts["cancelled"] += 1
+            else:
+                cal_status = "FAILED"
+                status_label = "Missed / Failed"
+                counts["failed"] += 1
+
+            text = item.get("content_text") or ""
+            entry = {
+                "queue_id": item["queue_id"],
+                "draft_id": draft_id,
+                "title": item.get("title") or f"Draft #{draft_id}",
+                "preview": text[:110] + ("..." if len(text) > 110 else ""),
+                "queue_status": q_status,
+                "draft_state": item["draft_state"],
+                "calendar_status": cal_status,
+                "status_label": status_label,
+                "is_overdue": is_overdue,
+                "event_date": local_date_iso,
+                "event_time": display_dt.strftime("%H:%M"),
+                "event_display": local_dt.strftime("%Y-%m-%d %H:%M %Z"),
+                "event_utc": event_utc_str,
+                "timezone": event_tz_str,
+                "manual_post_url": pub_meta.get("manual_post_url") if q_status == "PUBLISHED" else None,
+                "last_error": item.get("last_error"),
+            }
+            events_by_date.setdefault(local_date_iso, []).append(entry)
+            if q_status == "QUEUED":
+                agenda_upcoming.append(entry)
+            else:
+                agenda_history.append(entry)
+
+        cal = calendar.Calendar(firstweekday=0)
+        month_weeks: list[list[dict[str, Any]]] = []
+        for week in cal.monthdatescalendar(sel_year, sel_month):
+            week_cells = []
+            for d in week:
+                d_iso = d.isoformat()
+                week_cells.append(
+                    {
+                        "date_iso": d_iso,
+                        "day": d.day,
+                        "in_month": d.month == sel_month,
+                        "is_today": d == today_local,
+                        "events": events_by_date.get(d_iso, []),
+                    }
+                )
+            month_weeks.append(week_cells)
+
+        week_start = focus_dt - timedelta(days=focus_dt.weekday())
+        week_days = []
+        for offset in range(7):
+            wd = week_start + timedelta(days=offset)
+            wd_iso = wd.isoformat()
+            week_days.append(
+                {
+                    "date_iso": wd_iso,
+                    "day_name": wd.strftime("%a"),
+                    "label": wd.strftime("%b %d"),
+                    "is_today": wd == today_local,
+                    "events": events_by_date.get(wd_iso, []),
+                }
+            )
+
+        prev_year, prev_month = (sel_year - 1, 12) if sel_month == 1 else (sel_year, sel_month - 1)
+        next_year, next_month = (sel_year + 1, 1) if sel_month == 12 else (sel_year, sel_month + 1)
+
+        return {
+            "view": clean_view,
+            "year": sel_year,
+            "month": sel_month,
+            "month_name": date(sel_year, sel_month, 1).strftime("%B %Y"),
+            "prev_year": prev_year,
+            "prev_month": prev_month,
+            "next_year": next_year,
+            "next_month": next_month,
+            "today_iso": today_local.isoformat(),
+            "focus_date_iso": focus_dt.isoformat(),
+            "prev_week_iso": (week_start - timedelta(days=7)).isoformat(),
+            "next_week_iso": (week_start + timedelta(days=7)).isoformat(),
+            "timezone": display_tz,
+            "month_weeks": month_weeks,
+            "week_days": week_days,
+            "agenda_upcoming": agenda_upcoming,
+            "agenda_history": list(reversed(agenda_history)),
+            "counts": counts,
         }

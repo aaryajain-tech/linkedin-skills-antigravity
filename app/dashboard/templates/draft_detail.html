@@ -1,8 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Draft #{{ draft.id }} — LinkedIn Approval Console{% endblock %}
+{% block title %}Draft #{{ draft.id }} — {{ 'Manual Publishing Studio' if manual_mode else 'LinkedIn Approval Console' }}{% endblock %}
 {% block content %}
-<div style="margin-bottom:0.75rem;">
-  <a href="{{ url_for('dashboard.overview') }}">&larr; Back to Overview</a>
+<div class="row-actions" style="justify-content: space-between; margin-bottom:0.75rem;">
+  <a href="{{ url_for('dashboard.overview') }}">&larr; Back to {{ 'Dashboard' if manual_mode else 'Overview' }}</a>
+  {% if manual_mode %}
+  <a href="{{ url_for('dashboard.manual_calendar') }}">Open Calendar &rarr;</a>
+  {% endif %}
 </div>
 
 <div class="card">
@@ -12,12 +15,23 @@
       <div style="font-size:0.85rem; color: var(--muted);">
         Topic: {{ draft.topic or '—' }} &middot; Audience: {{ draft.target_audience or '—' }} &middot; Source: {{ draft.source_skill }}
       </div>
+      <div style="font-size:0.82rem; color: var(--muted); margin-top: 0.25rem;">
+        Created ({{ app_timezone }}): {{ draft.created_ist }} &middot; Updated ({{ app_timezone }}): {{ draft.updated_ist }}
+      </div>
     </div>
-    <div>
+    <div class="row-actions">
       <span class="badge badge-{{ draft.current_state }}">{{ draft.current_state }}</span>
       {% if latest_queue %}
-        <span class="badge badge-{{ latest_queue.status }}">Queue: {{ latest_queue.status }}</span>
+        <span class="badge badge-{{ 'OVERDUE' if latest_queue.is_overdue else latest_queue.status }}">
+          {{ 'OVERDUE — Awaiting Manual Confirm' if (manual_mode and latest_queue.is_overdue) else ('Queue: ' ~ latest_queue.status) }}
+        </span>
       {% endif %}
+      <span class="badge {{ 'badge-HUMANIZED' if has_humanized else '' }}">
+        {{ 'Humanized' if has_humanized else 'Pending Humanization' }}
+      </span>
+      <span class="badge {{ 'badge-QUALITY_CHECKED' if has_quality_checked else '' }}">
+        {{ 'Quality Checked' if has_quality_checked else 'Pending Quality Audit' }}
+      </span>
     </div>
   </div>
 
@@ -38,7 +52,11 @@
     {% if current_version.hashtags %}
       <div style="font-size:0.85rem;"><strong>Hashtags:</strong> {{ current_version.hashtags | join(' ') }}</div>
     {% endif %}
-    {% if current_version.audit_report %}
+    {% if latest_quality_report %}
+      <div style="font-size:0.85rem; margin-top:0.35rem; color: var(--muted);">
+        <strong>Quality Audit Summary:</strong> {{ latest_quality_report }}
+      </div>
+    {% elif current_version.audit_report %}
       <div style="font-size:0.85rem; margin-top:0.35rem; color: var(--muted);">
         <strong>Quality Audit:</strong> {{ current_version.audit_report }}
       </div>
@@ -57,6 +75,57 @@
 </div>
 {% endif %}
 
+{% if manual_mode and draft.current_state == 'GENERATED' and current_version %}
+<div class="card panel-highlight">
+  <h2 style="margin-top:0; font-size:1.05rem;">Step 2: Record Humanized Version</h2>
+  <p style="font-size:0.85rem; color: var(--muted);">
+    Refine rhythm, clarity, and natural voice without fabricating experiences or claims, then save the <code>HUMANIZED</code> version.
+  </p>
+  <form method="post" action="{{ url_for('dashboard.manual_humanize_draft', draft_id=draft.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="humanize_text">Humanized Post Content</label>
+    <textarea id="humanize_text" name="content_text" required>{{ current_version.content_text }}</textarea>
+    <div class="form-row-2">
+      <div>
+        <label for="humanize_hook">Hook (optional)</label>
+        <input id="humanize_hook" name="hook_text" type="text" value="{{ current_version.hook_text or '' }}">
+      </div>
+      <div>
+        <label for="humanize_cta">CTA (optional)</label>
+        <input id="humanize_cta" name="cta_text" type="text" value="{{ current_version.cta_text or '' }}">
+      </div>
+    </div>
+    <button type="submit" class="btn">Save Humanized Version</button>
+  </form>
+</div>
+{% endif %}
+
+{% if manual_mode and draft.current_state == 'HUMANIZED' and current_version %}
+<div class="card panel-highlight">
+  <h2 style="margin-top:0; font-size:1.05rem;">Step 3: Run Local Readability &amp; Quality Audit</h2>
+  <p style="font-size:0.85rem; color: var(--muted);">
+    Checks character limits, placeholders, word/sentence structure, and generic clichés locally without altering your message.
+  </p>
+  <form method="post" action="{{ url_for('dashboard.manual_quality_check_draft', draft_id=draft.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn">Run Quality Audit &amp; Submit for Approval</button>
+  </form>
+</div>
+{% endif %}
+
+{% if manual_mode and draft.current_state in ('QUALITY_CHECKED', 'EDITED') and current_version %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Submit Version for Owner Approval</h2>
+  <p style="font-size:0.85rem; color: var(--muted);">
+    Move v{{ current_version.version_number }} ({{ current_version.stage }}) into <code>PENDING_APPROVAL</code> or approve directly below.
+  </p>
+  <form method="post" action="{{ url_for('dashboard.manual_submit_for_approval', draft_id=draft.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-secondary">Submit for Approval</button>
+  </form>
+</div>
+{% endif %}
+
 {% if draft.current_state in ('PENDING_APPROVAL', 'QUALITY_CHECKED', 'EDITED') and current_version %}
 <div class="card">
   <h2 style="margin-top:0; font-size:1.05rem;">Owner Decision</h2>
@@ -65,13 +134,56 @@
     <input type="hidden" name="expected_content_hash" value="{{ current_version.content_hash }}">
     <label for="approve_note">Approval Note (optional)</label>
     <input id="approve_note" name="decision_note" type="text" placeholder="Verified authentic voice and accuracy">
-    <button type="submit" class="btn">Approve Current Version</button>
+    <button type="submit" class="btn btn-ok">Approve Current Version</button>
   </form>
-  <form method="post" action="{{ url_for('dashboard.reject_draft', draft_id=draft.id) }}">
+  <form method="post" action="{{ url_for('dashboard.reject_draft', draft_id=draft.id) }}"
+        data-confirm-message="Reject this draft? Any active approval or scheduled slot will be cancelled.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="reject_note">Rejection Reason</label>
     <input id="reject_note" name="decision_note" type="text" placeholder="Explain what needs revision">
     <button type="submit" class="btn btn-danger">Reject Draft</button>
+  </form>
+</div>
+{% endif %}
+
+{% if manual_mode and copy_payload %}
+<div class="card panel-copy" id="approved-copy-panel">
+  <h2 style="margin-top:0; font-size:1.05rem;">Exact Approved Text (Manual Copy &amp; Publish)</h2>
+  <p style="font-size:0.86rem; color: var(--text); margin-top: 0;">
+    <strong>Manual Publishing Reminder:</strong> Copy the exact approved text below, paste and publish it directly on LinkedIn, and then submit the confirmation form underneath.
+  </p>
+  <div class="mono" style="margin-bottom: 0.4rem;">
+    Verified Version: v{{ copy_payload.version_number }} &middot; SHA-256: {{ copy_payload.content_hash }}
+  </div>
+  <label for="approved-copy-text">Approved Post Text (Read-Only, Unmodified)</label>
+  <textarea id="approved-copy-text" readonly rows="8">{{ copy_payload.content_text }}</textarea>
+  <div class="row-actions">
+    <button type="button" id="copy-approved-btn" class="btn" data-copy-approved-btn="true">Copy Approved Text</button>
+  </div>
+  <div id="copy-feedback" role="status" aria-live="polite" hidden style="margin-top: 0.7rem;"></div>
+</div>
+{% endif %}
+
+{% if manual_mode and draft.current_state == 'APPROVED' %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Schedule Manual Publishing Reminder ({{ app_timezone }})</h2>
+  <p style="font-size:0.85rem; color: var(--muted);">
+    Choose your target local date and time in <strong>{{ app_timezone }}</strong>. Manual Studio validates dates server-side and never publishes automatically.
+  </p>
+  <form method="post" action="{{ url_for('dashboard.manual_schedule_draft', draft_id=draft.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="scheduled_timezone" value="{{ app_timezone }}">
+    <div class="form-row-2">
+      <div>
+        <label for="manual_sched_date">Publication Date ({{ app_timezone }})</label>
+        <input id="manual_sched_date" name="scheduled_date" type="date" required>
+      </div>
+      <div>
+        <label for="manual_sched_time">Publication Time ({{ app_timezone }})</label>
+        <input id="manual_sched_time" name="scheduled_time" type="time" required>
+      </div>
+    </div>
+    <button type="submit" class="btn">Schedule Manual Post</button>
   </form>
 </div>
 {% endif %}
@@ -89,21 +201,52 @@
 {% endif %}
 
 {% if latest_queue %}
-<div class="card">
-  <h2 style="margin-top:0; font-size:1.05rem;">Publishing Queue (#{{ latest_queue.id }})</h2>
-  <div>Status: <span class="badge badge-{{ latest_queue.status }}">{{ latest_queue.status }}</span></div>
+<div class="card {{ 'panel-warn' if (manual_mode and latest_queue.is_overdue) else '' }}">
+  <h2 style="margin-top:0; font-size:1.05rem;">
+    {{ 'Manual Schedule Slot' if manual_mode else 'Publishing Queue' }} (#{{ latest_queue.id }})
+  </h2>
+  <div>
+    Status:
+    <span class="badge badge-{{ 'OVERDUE' if (manual_mode and latest_queue.is_overdue) else latest_queue.status }}">
+      {{ 'OVERDUE — Awaiting Manual Publication Confirmation' if (manual_mode and latest_queue.is_overdue) else latest_queue.status }}
+    </span>
+  </div>
   <div style="font-size:0.88rem; margin-top:0.35rem;">
     Scheduled ({{ app_timezone }}): <strong>{{ latest_queue.scheduled_ist }}</strong>
     &middot; UTC: <span class="mono">{{ latest_queue.scheduled_for_utc }}</span>
   </div>
-  {% if latest_queue.linkedin_post_urn %}
+  {% if not manual_mode and latest_queue.linkedin_post_urn %}
     <div class="mono" style="margin-top:0.3rem;">Published URN: {{ latest_queue.linkedin_post_urn }}</div>
   {% endif %}
   {% if latest_queue.last_error %}
-    <div style="color: var(--err-fg); font-size:0.88rem; margin-top:0.35rem;">Last Error: {{ latest_queue.last_error }}</div>
+    <div style="color: var(--err-fg); font-size:0.88rem; margin-top:0.35rem;">Note / Error: {{ latest_queue.last_error }}</div>
   {% endif %}
 
-  {% if not manual_mode and latest_queue.status == 'QUEUED' %}
+  {% if manual_mode and latest_queue.status == 'QUEUED' %}
+  <hr style="border:none; border-top:1px solid var(--border); margin:0.9rem 0;">
+  <form method="post" action="{{ url_for('dashboard.manual_reschedule_queue', queue_id=latest_queue.id) }}" style="margin-bottom:0.85rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="scheduled_timezone" value="{{ app_timezone }}">
+    <div class="form-row-2">
+      <div>
+        <label for="manual_resched_date">Reschedule Date ({{ app_timezone }})</label>
+        <input id="manual_resched_date" name="scheduled_date" type="date" required>
+      </div>
+      <div>
+        <label for="manual_resched_time">Reschedule Time ({{ app_timezone }})</label>
+        <input id="manual_resched_time" name="scheduled_time" type="time" required>
+      </div>
+    </div>
+    <button type="submit" class="btn btn-secondary">Reschedule Reminder</button>
+  </form>
+  <form method="post" action="{{ url_for('dashboard.manual_cancel_queue', queue_id=latest_queue.id) }}"
+        data-confirm-message="Cancel this scheduled publishing reminder?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="manual_cancel_reason">Cancellation Reason</label>
+    <input id="manual_cancel_reason" name="reason" type="text" value="Cancelled by owner">
+    <button type="submit" class="btn btn-danger">Cancel Schedule</button>
+  </form>
+  {% elif not manual_mode and latest_queue.status == 'QUEUED' %}
   <hr style="border:none; border-top:1px solid var(--border); margin:0.9rem 0;">
   <form method="post" action="{{ url_for('dashboard.reschedule_queue', queue_id=latest_queue.id) }}" style="margin-bottom:0.75rem;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -125,11 +268,99 @@
 </div>
 {% endif %}
 
+{% if manual_mode and draft.current_state in ('APPROVED', 'QUEUED') and copy_payload %}
+<div class="card" style="border-color: #b5e3c7;">
+  <h2 style="margin-top:0; font-size:1.05rem;">Confirm Manual Publication on LinkedIn</h2>
+  <p style="font-size:0.85rem; color: var(--muted);">
+    Only confirm after you have manually posted the exact approved text on LinkedIn.
+  </p>
+  <form method="post" action="{{ url_for('dashboard.manual_confirm_published', draft_id=draft.id) }}" style="margin-bottom: 1rem;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="published_timezone" value="{{ app_timezone }}">
+    <label style="display: flex; gap: 0.5rem; align-items: center; font-weight: 600; color: var(--text); margin-bottom: 0.65rem;">
+      <input type="checkbox" id="confirm_published" name="confirm_published" value="yes" required>
+      I confirm I manually published this approved post on LinkedIn.
+    </label>
+    <label for="manual_post_url">LinkedIn Post URL (optional, https://www.linkedin.com/...)</label>
+    <input id="manual_post_url" name="manual_post_url" type="url" placeholder="https://www.linkedin.com/posts/...">
+    <div class="form-row-2">
+      <div>
+        <label for="published_date">Actual Publication Date ({{ app_timezone }}, optional)</label>
+        <input id="published_date" name="published_date" type="date">
+      </div>
+      <div>
+        <label for="published_time">Actual Publication Time ({{ app_timezone }}, optional)</label>
+        <input id="published_time" name="published_time" type="time">
+      </div>
+    </div>
+    <label for="publish_note">Confirmation Note (optional)</label>
+    <input id="publish_note" name="note" type="text" placeholder="e.g., Published cleanly on LinkedIn web">
+    <button type="submit" class="btn btn-ok">Confirm Manually Published</button>
+  </form>
+
+  <hr style="border:none; border-top:1px solid var(--border); margin:0.9rem 0;">
+  <h3 style="margin-top:0; font-size:0.96rem;">Record Missed or Failed Manual Publication</h3>
+  <form method="post" action="{{ url_for('dashboard.manual_record_missed', draft_id=draft.id) }}"
+        data-confirm-message="Mark this post as missed or failed manual publication?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if latest_queue and latest_queue.status == 'QUEUED' %}
+    <input type="hidden" name="queue_id" value="{{ latest_queue.id }}">
+    {% endif %}
+    <label for="missed_flag">Outcome Type</label>
+    <select id="missed_flag" name="missed">
+      <option value="yes">Missed Scheduled Window (MANUAL_MISSED)</option>
+      <option value="no">Manual Publication Failed / Aborted (MANUAL_FAILED)</option>
+    </select>
+    <label for="missed_reason">Reason</label>
+    <input id="missed_reason" name="reason" type="text" required placeholder="Explain why this publication was missed or failed">
+    <button type="submit" class="btn btn-danger">Record Missed / Failed</button>
+  </form>
+</div>
+{% endif %}
+
+{% if manual_mode and manual_pub_history %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Publication History</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>State</th>
+          <th>Code</th>
+          <th>Published ({{ app_timezone }})</th>
+          <th>Confirmed By</th>
+          <th>LinkedIn Post URL</th>
+          <th>Note</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for h in manual_pub_history %}
+        <tr>
+          <td><span class="badge badge-{{ h.draft_state }}">{{ h.draft_state }}</span></td>
+          <td class="mono">{{ h.confirmation_code or '—' }}</td>
+          <td>{{ h.published_at_local or h.scheduled_local_display or '—' }}</td>
+          <td>{{ h.confirmed_by or '—' }}</td>
+          <td>
+            {% if h.manual_post_url %}
+              <a href="{{ h.manual_post_url }}" target="_blank" rel="noopener noreferrer">{{ h.manual_post_url }}</a>
+            {% else %}
+              <span style="color: var(--muted);">—</span>
+            {% endif %}
+          </td>
+          <td>{{ h.outcome_note or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 {% if draft.current_state != 'PUBLISHED' and (not latest_queue or latest_queue.status not in ('PUBLISHING', 'AMBIGUOUS_TIMEOUT')) %}
 <div class="card">
   <h2 style="margin-top:0; font-size:1.05rem;">Edit Content</h2>
   <p style="font-size:0.85rem; color: var(--muted);">
-    Editing creates a new version, recalculates SHA-256, invalidates any prior approval, and cancels queued jobs.
+    Editing creates a new version, recalculates SHA-256, invalidates any prior approval, and cancels scheduled slots.
   </p>
   <form method="post" action="{{ url_for('dashboard.edit_draft', draft_id=draft.id) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -137,6 +368,38 @@
     <textarea id="edit_text" name="content_text" required>{{ current_version.content_text if current_version else '' }}</textarea>
     <button type="submit" class="btn btn-secondary">Save New Edited Version</button>
   </form>
+</div>
+{% endif %}
+
+{% if approvals %}
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Approval History</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Decision</th>
+          <th>Active</th>
+          <th>Decided By</th>
+          <th>Time ({{ app_timezone }})</th>
+          <th>Note</th>
+          <th>SHA-256</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ap in approvals %}
+        <tr>
+          <td><span class="badge badge-{{ ap.decision }}">{{ ap.decision }}</span></td>
+          <td>{{ 'Yes' if ap.is_active else 'Invalidated / Past' }}</td>
+          <td>{{ ap.decided_by }}</td>
+          <td>{{ ap.decided_ist }}</td>
+          <td>{{ ap.decision_note or '—' }}</td>
+          <td class="mono">{{ ap.approved_content_hash[:16] }}...</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endif %}
 

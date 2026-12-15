@@ -26,7 +26,7 @@ from flask import (
 from ..config import BackendConfig, ManualConfig
 from ..db import Database
 from ..lifecycle import LifecycleError, PostLifecycleService, compute_content_hash
-from .queries import BUCKET_DEFINITIONS, DashboardQueries
+from .queries import BUCKET_DEFINITIONS, MANUAL_BUCKET_DEFINITIONS, DashboardQueries
 from .security import (
     LoginThrottle,
     SESSION_COOKIE_NAME,
@@ -97,12 +97,12 @@ def _build_core_dashboard(
     throttle = login_throttle or LoginThrottle()
     queries = DashboardQueries(database, tz_name=config.app_timezone)
     visible_buckets = (
-        tuple(b for b in BUCKET_DEFINITIONS if b[0] != "ambiguous")
+        MANUAL_BUCKET_DEFINITIONS
         if manual_mode
         else BUCKET_DEFINITIONS
     )
 
-    app = Flask(__name__, template_folder="templates")
+    app = Flask(__name__, template_folder="templates", static_folder="static")
     # Ephemeral runtime secret for flash cookies; primary auth uses ServerSessionManager.
     app.config["SECRET_KEY"] = config.dashboard_secret_key or secrets.token_hex(32)
     app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -274,12 +274,18 @@ def _build_core_dashboard(
             bucket = "all"
         drafts = queries.list_drafts(bucket=bucket)
         counts = queries.get_bucket_counts()
+        extra: dict[str, Any] = {}
+        if manual_mode and "manual_service" in deps:
+            msvc = deps["manual_service"]
+            extra["manual_upcoming"] = msvc.get_upcoming_scheduled_posts()
+            extra["manual_history_recent"] = msvc.get_publishing_history(limit=8)
         return render_template(
             "overview.html",
             bucket=bucket,
             buckets=visible_buckets,
             counts=counts,
             drafts=drafts,
+            **extra,
         )
 
     @bp.route("/drafts/<int:draft_id>", methods=["GET"])
@@ -290,13 +296,26 @@ def _build_core_dashboard(
         detail = queries.get_draft_detail(draft_id, compare_v1=v1, compare_v2=v2)
         if detail is None:
             abort(404)
-        return render_template("draft_detail.html", **detail)
+        extra: dict[str, Any] = {"copy_payload": None, "manual_pub_history": []}
+        if manual_mode and "manual_service" in deps:
+            msvc = deps["manual_service"]
+            try:
+                extra["copy_payload"] = msvc.get_approved_copy_payload(draft_id=draft_id)
+            except Exception:
+                extra["copy_payload"] = None
+            extra["manual_pub_history"] = [
+                h for h in msvc.get_publishing_history(limit=25) if h["draft_id"] == draft_id
+            ]
+        return render_template("draft_detail.html", **detail, **extra)
 
     @bp.route("/history", methods=["GET"])
     @owner_required
     def history():
         data = queries.get_publishing_history_and_audit(limit=100)
-        return render_template("history.html", **data)
+        extra: dict[str, Any] = {}
+        if manual_mode and "manual_service" in deps:
+            extra["manual_history"] = deps["manual_service"].get_publishing_history(limit=100)
+        return render_template("history.html", **data, **extra)
 
     # ------------------------------------------------------------------
     # Core State-Changing Draft Actions (Session-Derived Actor)
@@ -426,6 +445,7 @@ def create_manual_app(
     )
     database: Database = deps["db"]
     lifecycle: PostLifecycleService = deps["lifecycle"]
+    queries: DashboardQueries = deps["queries"]
     sess_mgr: ServerSessionManager = deps["session_manager"]
     owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
     manual_svc = ManualPublishingService(
@@ -435,12 +455,207 @@ def create_manual_app(
     )
     deps["manual_service"] = manual_svc
 
+    def _extract_local_datetime(iso_key: str, date_key: str, time_key: str) -> str:
+        direct = _request_value(iso_key).strip()
+        if direct:
+            return direct
+        date_part = _request_value(date_key).strip()
+        time_part = _request_value(time_key).strip()
+        if not date_part and not time_part:
+            return ""
+        if not date_part or not time_part:
+            return "incomplete-date-or-time"
+        normalized_time = f"{time_part}:00" if len(time_part) == 5 else time_part
+        return f"{date_part}T{normalized_time}"
+
+    @bp.route("/drafts/new", methods=["GET", "POST"])
+    @owner_required
+    def manual_new_draft():
+        if request.method == "GET":
+            return render_template("manual_new_draft.html")
+
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+
+        title = _request_value("title").strip()
+        topic = _request_value("topic").strip()
+        target_audience = _request_value("target_audience").strip()
+        content_text = _request_value("content_text")
+        hook_text = _request_value("hook_text").strip()
+        cta_text = _request_value("cta_text").strip()
+        workflow_action = _request_value("workflow_action", "raw").strip().lower()
+
+        try:
+            created = manual_svc.create_draft(
+                title=title,
+                topic=topic,
+                source_skill="manual-studio",
+                target_audience=target_audience,
+                content_text=content_text,
+                hook_text=hook_text,
+                cta_text=cta_text,
+                created_by=owner,
+            )
+            draft_id = int(created["draft_id"])
+
+            if workflow_action == "humanize_audit":
+                manual_svc.record_humanized(
+                    draft_id=draft_id,
+                    content_text=content_text,
+                    hook_text=hook_text,
+                    cta_text=cta_text,
+                    actor=owner,
+                )
+                audit_res = manual_svc.analyze_draft_quality(content_text)
+                manual_svc.record_quality_checked(
+                    draft_id=draft_id,
+                    content_text=content_text,
+                    audit_report=audit_res,
+                    submit_for_approval=bool(audit_res["passed"]),
+                    actor=owner,
+                )
+                if audit_res["passed"]:
+                    msg = f"Saved Draft #{draft_id} and moved it to PENDING_APPROVAL."
+                    if audit_res["warnings"]:
+                        msg += " Advisories: " + "; ".join(audit_res["warnings"])
+                    flash(msg, "success")
+                else:
+                    flash(
+                        f"Saved Draft #{draft_id} at QUALITY_CHECKED, but blocking issues must be fixed before submission: "
+                        + "; ".join(audit_res["warnings"]),
+                        "error",
+                    )
+            else:
+                flash(
+                    f"Saved Draft #{draft_id} in GENERATED state. Complete humanization and quality checks before approval.",
+                    "success",
+                )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return (
+                render_template(
+                    "manual_new_draft.html",
+                    form_data={
+                        "title": title,
+                        "topic": topic,
+                        "target_audience": target_audience,
+                        "content_text": content_text,
+                        "hook_text": hook_text,
+                        "cta_text": cta_text,
+                        "workflow_action": workflow_action,
+                    },
+                ),
+                400,
+            )
+
+    @bp.route("/drafts/<int:draft_id>/humanize", methods=["POST"])
+    @owner_required
+    def manual_humanize_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        content_text = _request_value("content_text")
+        hook_text = _request_value("hook_text").strip()
+        cta_text = _request_value("cta_text").strip()
+
+        try:
+            manual_svc.record_humanized(
+                draft_id=draft_id,
+                content_text=content_text,
+                hook_text=hook_text,
+                cta_text=cta_text,
+                actor=owner,
+            )
+            flash("Recorded humanized version. Next: run local quality checks.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/quality-check", methods=["POST"])
+    @owner_required
+    def manual_quality_check_draft(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        detail = queries.get_draft_detail(draft_id)
+        if detail is None or detail["current_version"] is None:
+            abort(404)
+
+        text_to_check = detail["current_version"]["content_text"]
+        audit_res = manual_svc.analyze_draft_quality(text_to_check)
+        try:
+            res = manual_svc.record_quality_checked(
+                draft_id=draft_id,
+                content_text=text_to_check,
+                audit_report=audit_res,
+                submit_for_approval=bool(audit_res["passed"]),
+                actor=owner,
+            )
+            if audit_res["passed"]:
+                flash(f"Quality check passed ({res['state']}). Ready for owner approval.", "success")
+            else:
+                flash(
+                    "Quality audit recorded issues that block submission: " + "; ".join(audit_res["warnings"]),
+                    "error",
+                )
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/submit-approval", methods=["POST"])
+    @owner_required
+    def manual_submit_for_approval(draft_id: int):
+        owner = g.authenticated_user
+        _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
+        detail = queries.get_draft_detail(draft_id)
+        if detail is None or detail["current_version"] is None:
+            abort(404)
+
+        audit_res = manual_svc.analyze_draft_quality(detail["current_version"]["content_text"])
+        if not audit_res["passed"]:
+            flash("Cannot submit for approval until quality issues are resolved: " + "; ".join(audit_res["warnings"]), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+        try:
+            lifecycle.submit_for_approval(draft_id=draft_id, actor=owner)
+            flash("Submitted current version for owner approval.", "success")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id))
+        except LifecycleError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    @bp.route("/drafts/<int:draft_id>/approved-copy", methods=["GET"])
+    @owner_required
+    def manual_approved_copy_json(draft_id: int):
+        try:
+            payload = manual_svc.get_approved_copy_payload(draft_id=draft_id)
+            return jsonify({"ok": True, **payload}), 200
+        except (ManualConfirmationError, LifecycleError) as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @bp.route("/calendar", methods=["GET"])
+    @owner_required
+    def manual_calendar():
+        year = request.args.get("year", type=int)
+        month = request.args.get("month", type=int)
+        view = (request.args.get("view") or "month").strip().lower()
+        focus_date = (request.args.get("date") or "").strip() or None
+        cal_data = manual_svc.get_calendar_data(
+            year=year,
+            month=month,
+            view=view,
+            focus_date=focus_date,
+        )
+        return render_template("manual_calendar.html", cal=cal_data)
+
     @bp.route("/drafts/<int:draft_id>/schedule", methods=["POST"])
     @owner_required
     def manual_schedule_draft(draft_id: int):
         owner = g.authenticated_user
         _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
-        scheduled_local = _request_value("scheduled_for_local").strip()
+        scheduled_local = _extract_local_datetime(
+            "scheduled_for_local", "scheduled_date", "scheduled_time"
+        )
         tz_override = _request_value("scheduled_timezone").strip() or config.app_timezone
 
         try:
@@ -468,7 +683,9 @@ def create_manual_app(
     def manual_reschedule_queue(queue_id: int):
         owner = g.authenticated_user
         _detect_spoofed_actor_fields(database, actual_user=owner, endpoint=request.path)
-        scheduled_local = _request_value("scheduled_for_local").strip()
+        scheduled_local = _extract_local_datetime(
+            "scheduled_for_local", "scheduled_date", "scheduled_time"
+        )
         tz_override = _request_value("scheduled_timezone").strip() or config.app_timezone
 
         try:
@@ -484,12 +701,12 @@ def create_manual_app(
                 f"Rescheduled manual slot #{queue_id} ({res['local_display']}).",
                 "success",
             )
-            return redirect(request.referrer or url_for("dashboard.overview", bucket="scheduled"))
+            return redirect(request.referrer or url_for("dashboard.manual_calendar"))
         except (ManualScheduleError, LifecycleError) as exc:
             if _wants_json_response():
                 return jsonify({"ok": False, "error": str(exc)}), 400
             flash(str(exc), "error")
-            return redirect(request.referrer or url_for("dashboard.overview", bucket="scheduled")), 400
+            return redirect(request.referrer or url_for("dashboard.manual_calendar")), 400
 
     @bp.route("/queue/<int:queue_id>/cancel", methods=["POST"])
     @owner_required
@@ -529,7 +746,9 @@ def create_manual_app(
             return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
 
         manual_post_url = _request_value("manual_post_url").strip() or None
-        published_at_local = _request_value("published_at_local").strip() or None
+        published_at_local = _extract_local_datetime(
+            "published_at_local", "published_date", "published_time"
+        ) or None
         published_tz = _request_value("published_timezone").strip() or config.app_timezone
         note = _request_value("note").strip()
 
