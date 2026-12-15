@@ -76,7 +76,7 @@
 </div>
 {% endif %}
 
-{% if draft.current_state == 'APPROVED' %}
+{% if not manual_mode and draft.current_state == 'APPROVED' %}
 <div class="card">
   <h2 style="margin-top:0; font-size:1.05rem;">Schedule Approved Post ({{ app_timezone }})</h2>
   <form method="post" action="{{ url_for('dashboard.schedule_draft', draft_id=draft.id) }}">
@@ -103,7 +103,7 @@
     <div style="color: var(--err-fg); font-size:0.88rem; margin-top:0.35rem;">Last Error: {{ latest_queue.last_error }}</div>
   {% endif %}
 
-  {% if latest_queue.status == 'QUEUED' %}
+  {% if not manual_mode and latest_queue.status == 'QUEUED' %}
   <hr style="border:none; border-top:1px solid var(--border); margin:0.9rem 0;">
   <form method="post" action="{{ url_for('dashboard.reschedule_queue', queue_id=latest_queue.id) }}" style="margin-bottom:0.75rem;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -117,7 +117,7 @@
     <input id="cancel_reason" name="reason" type="text" value="Cancelled by owner">
     <button type="submit" class="btn btn-danger">Cancel Queued Post</button>
   </form>
-  {% elif latest_queue.status == 'AMBIGUOUS_TIMEOUT' %}
+  {% elif not manual_mode and latest_queue.status == 'AMBIGUOUS_TIMEOUT' %}
   <div style="margin-top:0.75rem;">
     <a href="{{ url_for('dashboard.ambiguous_queue') }}" class="btn btn-danger">Review &amp; Reconcile Ambiguous Outcome</a>
   </div>

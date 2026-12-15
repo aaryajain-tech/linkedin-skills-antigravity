@@ -164,14 +164,20 @@
     <div class="nav-links">
       <a href="{{ url_for('dashboard.overview') }}" class="brand">LinkedIn Approval Console</a>
       <a href="{{ url_for('dashboard.overview') }}">Drafts</a>
+      {% if not manual_mode %}
       <a href="{{ url_for('dashboard.ambiguous_queue') }}">Ambiguous ({{ nav_counts.ambiguous if nav_counts else 0 }})</a>
+      {% endif %}
       <a href="{{ url_for('dashboard.history') }}">History &amp; Audit</a>
+      {% if not manual_mode %}
       <a href="{{ url_for('dashboard.connection') }}">LinkedIn Connection</a>
+      {% endif %}
     </div>
     <div class="user-meta">
       <span>Owner: <strong>{{ current_user }}</strong></span>
       <span>TZ: {{ app_timezone }}</span>
-      {% if conn_status %}
+      {% if manual_mode %}
+      <span class="badge">Manual Studio</span>
+      {% elif conn_status %}
       <span class="badge badge-{{ conn_status.status }}">{{ conn_status.status }}</span>
       {% endif %}
       <form method="post" action="{{ url_for('dashboard.logout') }}" style="margin:0;">

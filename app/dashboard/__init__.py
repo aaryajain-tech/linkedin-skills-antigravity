@@ -1,8 +1,14 @@
-"""Authenticated private Flask approval dashboard package (Stage 5)."""
+"""Authenticated private Flask approval dashboard package.
+
+Supports:
+- `create_app()` for the Automated Publishing Edition (OAuth + scheduler routes)
+- `create_manual_app()` for the standalone Manual Publishing Edition without
+  initializing LinkedIn OAuth, token encryption/management, or API publishing.
+"""
 from __future__ import annotations
 
 import secrets
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from flask import (
     Blueprint,
@@ -17,13 +23,9 @@ from flask import (
     url_for,
 )
 
-from ..config import BackendConfig
+from ..config import BackendConfig, ManualConfig
 from ..db import Database
 from ..lifecycle import LifecycleError, PostLifecycleService, compute_content_hash
-from ..oauth import LinkedInOAuthClient, OAuthError
-from ..publisher import LinkedInPostsClient
-from ..scheduler import PublishScheduler, ScheduleValidationError, SchedulerError, resolve_schedule_utc
-from ..token_manager import TokenManager
 from .queries import BUCKET_DEFINITIONS, DashboardQueries
 from .security import (
     LoginThrottle,
@@ -32,6 +34,12 @@ from .security import (
     apply_security_headers,
     require_owner_session,
 )
+
+if TYPE_CHECKING:
+    from ..oauth import LinkedInOAuthClient
+    from ..publisher import LinkedInPostsClient
+    from ..scheduler import PublishScheduler
+    from ..token_manager import TokenManager
 
 _SPOOFABLE_ACTOR_FIELDS = ("actor", "decided_by", "approved_by", "edited_by", "user")
 
@@ -68,59 +76,50 @@ def _request_value(key: str, default: str = "") -> str:
     return default
 
 
-def create_app(
-    config: BackendConfig,
+def _build_core_dashboard(
+    config: BackendConfig | ManualConfig,
     *,
     db: Optional[Database] = None,
-    oauth_client: Optional[LinkedInOAuthClient] = None,
-    token_manager: Optional[TokenManager] = None,
-    posts_client: Optional[LinkedInPostsClient] = None,
-    scheduler: Optional[PublishScheduler] = None,
     session_manager: Optional[ServerSessionManager] = None,
     login_throttle: Optional[LoginThrottle] = None,
     force_secure_cookies: Optional[bool] = None,
-) -> Flask:
-    """Application factory for the owner-only Flask approval dashboard."""
+    manual_mode: bool = False,
+    tok_mgr: Any = None,
+) -> tuple[Flask, Blueprint, dict[str, Any]]:
+    """Construct Flask app, shared owner-auth protections, and core draft routes."""
     database = db or Database(config.sqlite_db_path)
     database.initialize()
 
     lifecycle = PostLifecycleService(database)
-    oauth = oauth_client or LinkedInOAuthClient(config, database)
-    tok_mgr = token_manager or TokenManager(config, database, oauth_client=oauth)
-    client = posts_client or LinkedInPostsClient(config)
-    sched = scheduler or PublishScheduler(
-        config=config,
-        db=database,
-        token_manager=tok_mgr,
-        posts_client=client,
-        lifecycle=lifecycle,
-    )
     sess_mgr = session_manager or ServerSessionManager(
         config, database, force_secure_cookies=force_secure_cookies
     )
     throttle = login_throttle or LoginThrottle()
     queries = DashboardQueries(database, tz_name=config.app_timezone)
+    visible_buckets = (
+        tuple(b for b in BUCKET_DEFINITIONS if b[0] != "ambiguous")
+        if manual_mode
+        else BUCKET_DEFINITIONS
+    )
 
     app = Flask(__name__, template_folder="templates")
-    # Set only ephemeral runtime secret for flash cookies; primary auth uses ServerSessionManager.
+    # Ephemeral runtime secret for flash cookies; primary auth uses ServerSessionManager.
     app.config["SECRET_KEY"] = config.dashboard_secret_key or secrets.token_hex(32)
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_SECURE"] = sess_mgr.secure_cookies
     app.config["MAX_CONTENT_LENGTH"] = 256 * 1024  # 256 KB strict cap for text dashboard requests
 
-    app.extensions["dashboard_deps"] = {
+    deps: dict[str, Any] = {
         "config": config,
         "db": database,
         "lifecycle": lifecycle,
-        "oauth_client": oauth,
-        "token_manager": tok_mgr,
-        "posts_client": client,
-        "scheduler": sched,
         "session_manager": sess_mgr,
         "login_throttle": throttle,
         "queries": queries,
+        "manual_mode": manual_mode,
     }
+    app.extensions["dashboard_deps"] = deps
 
     owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
     bp = Blueprint("dashboard", __name__)
@@ -132,7 +131,11 @@ def create_app(
     @bp.context_processor
     def _inject_shell_context() -> dict[str, Any]:
         sess = getattr(g, "auth_session", None)
-        conn_status = tok_mgr.get_connection_status() if sess is not None else None
+        conn_status = (
+            tok_mgr.get_connection_status()
+            if (sess is not None and not manual_mode and tok_mgr is not None)
+            else None
+        )
         counts = queries.get_bucket_counts() if sess is not None else None
         return {
             "current_user": sess.username if sess is not None else None,
@@ -140,6 +143,7 @@ def create_app(
             "app_timezone": config.app_timezone,
             "conn_status": conn_status,
             "nav_counts": counts,
+            "manual_mode": manual_mode,
         }
 
     # ------------------------------------------------------------------
@@ -259,13 +263,13 @@ def create_app(
         return resp
 
     # ------------------------------------------------------------------
-    # Dashboard Views
+    # Core Shared Draft & Audit Views
     # ------------------------------------------------------------------
     @bp.route("/", methods=["GET"])
     @owner_required
     def overview():
         bucket = (request.args.get("bucket") or "all").strip().lower()
-        valid_keys = {b[0] for b in BUCKET_DEFINITIONS}
+        valid_keys = {b[0] for b in visible_buckets}
         if bucket not in valid_keys:
             bucket = "all"
         drafts = queries.list_drafts(bucket=bucket)
@@ -273,7 +277,7 @@ def create_app(
         return render_template(
             "overview.html",
             bucket=bucket,
-            buckets=BUCKET_DEFINITIONS,
+            buckets=visible_buckets,
             counts=counts,
             drafts=drafts,
         )
@@ -288,26 +292,14 @@ def create_app(
             abort(404)
         return render_template("draft_detail.html", **detail)
 
-    @bp.route("/ambiguous", methods=["GET"])
-    @owner_required
-    def ambiguous_queue():
-        items = queries.list_ambiguous_outcomes()
-        return render_template("ambiguous.html", items=items)
-
     @bp.route("/history", methods=["GET"])
     @owner_required
     def history():
         data = queries.get_publishing_history_and_audit(limit=100)
         return render_template("history.html", **data)
 
-    @bp.route("/connection", methods=["GET"])
-    @owner_required
-    def connection():
-        status = tok_mgr.get_connection_status()
-        return render_template("connection.html", status=status)
-
     # ------------------------------------------------------------------
-    # Protected State-Changing Draft & Queue Actions (Session-Derived Actor)
+    # Core State-Changing Draft Actions (Session-Derived Actor)
     # ------------------------------------------------------------------
     @bp.route("/drafts/<int:draft_id>/edit", methods=["POST"])
     @owner_required
@@ -382,6 +374,111 @@ def create_app(
         except LifecycleError as exc:
             flash(str(exc), "error")
             return redirect(url_for("dashboard.draft_detail", draft_id=draft_id)), 400
+
+    # ------------------------------------------------------------------
+    # Safe minimal HTTP error handlers
+    # ------------------------------------------------------------------
+    @app.errorhandler(403)
+    def _forbidden(_err):
+        return render_template("error.html", code=403, title="Forbidden", message="Access or security verification denied."), 403
+
+    @app.errorhandler(404)
+    def _not_found(_err):
+        return render_template("error.html", code=404, title="Not Found", message="The requested resource does not exist."), 404
+
+    return app, bp, deps
+
+
+def create_manual_app(
+    config: ManualConfig,
+    *,
+    db: Optional[Database] = None,
+    session_manager: Optional[ServerSessionManager] = None,
+    login_throttle: Optional[LoginThrottle] = None,
+    force_secure_cookies: Optional[bool] = None,
+) -> Flask:
+    """Application factory for the standalone Manual Publishing Edition.
+
+    Strictly omits LinkedIn OAuth, encrypted token management, LinkedIn API
+    client initialization, and automated scheduler loops.
+    """
+    app, bp, _ = _build_core_dashboard(
+        config,
+        db=db,
+        session_manager=session_manager,
+        login_throttle=login_throttle,
+        force_secure_cookies=force_secure_cookies,
+        manual_mode=True,
+        tok_mgr=None,
+    )
+    app.register_blueprint(bp)
+    return app
+
+
+def create_app(
+    config: BackendConfig,
+    *,
+    db: Optional[Database] = None,
+    oauth_client: Optional[LinkedInOAuthClient] = None,
+    token_manager: Optional[TokenManager] = None,
+    posts_client: Optional[LinkedInPostsClient] = None,
+    scheduler: Optional[PublishScheduler] = None,
+    session_manager: Optional[ServerSessionManager] = None,
+    login_throttle: Optional[LoginThrottle] = None,
+    force_secure_cookies: Optional[bool] = None,
+) -> Flask:
+    """Application factory for the Automated Publishing Edition Flask console."""
+    from ..oauth import LinkedInOAuthClient, OAuthError
+    from ..publisher import LinkedInPostsClient
+    from ..scheduler import PublishScheduler, ScheduleValidationError, SchedulerError, resolve_schedule_utc
+    from ..token_manager import TokenManager
+
+    database = db or Database(config.sqlite_db_path)
+    database.initialize()
+    oauth = oauth_client or LinkedInOAuthClient(config, database)
+    tok_mgr = token_manager or TokenManager(config, database, oauth_client=oauth)
+    client = posts_client or LinkedInPostsClient(config)
+    lifecycle = PostLifecycleService(database)
+    sched = scheduler or PublishScheduler(
+        config=config,
+        db=database,
+        token_manager=tok_mgr,
+        posts_client=client,
+        lifecycle=lifecycle,
+    )
+
+    app, bp, deps = _build_core_dashboard(
+        config,
+        db=database,
+        session_manager=session_manager,
+        login_throttle=login_throttle,
+        force_secure_cookies=force_secure_cookies,
+        manual_mode=False,
+        tok_mgr=tok_mgr,
+    )
+    deps.update(
+        {
+            "oauth_client": oauth,
+            "token_manager": tok_mgr,
+            "posts_client": client,
+            "scheduler": sched,
+        }
+    )
+    sess_mgr: ServerSessionManager = deps["session_manager"]
+    owner_required = require_owner_session(sess_mgr, verify_post_csrf=True)
+    queries: DashboardQueries = deps["queries"]
+
+    @bp.route("/ambiguous", methods=["GET"])
+    @owner_required
+    def ambiguous_queue():
+        items = queries.list_ambiguous_outcomes()
+        return render_template("ambiguous.html", items=items)
+
+    @bp.route("/connection", methods=["GET"])
+    @owner_required
+    def connection():
+        status = tok_mgr.get_connection_status()
+        return render_template("connection.html", status=status)
 
     @bp.route("/drafts/<int:draft_id>/schedule", methods=["POST"])
     @owner_required
@@ -471,9 +568,6 @@ def create_app(
             flash(str(exc), "error")
             return redirect(url_for("dashboard.ambiguous_queue")), 400
 
-    # ------------------------------------------------------------------
-    # LinkedIn Personal Account OAuth Connect / Callback / Disconnect
-    # ------------------------------------------------------------------
     @bp.route("/linkedin/connect", methods=["POST"])
     @owner_required
     def linkedin_connect():
@@ -510,17 +604,6 @@ def create_app(
         tok_mgr.disconnect(actor=owner)
         flash("Disconnected personal LinkedIn account and wiped local encrypted credentials.", "success")
         return redirect(url_for("dashboard.connection"))
-
-    # ------------------------------------------------------------------
-    # Safe minimal HTTP error handlers
-    # ------------------------------------------------------------------
-    @app.errorhandler(403)
-    def _forbidden(_err):
-        return render_template("error.html", code=403, title="Forbidden", message="Access or security verification denied."), 403
-
-    @app.errorhandler(404)
-    def _not_found(_err):
-        return render_template("error.html", code=404, title="Not Found", message="The requested resource does not exist."), 404
 
     app.register_blueprint(bp)
     return app
