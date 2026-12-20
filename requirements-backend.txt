@@ -1,6 +1,6 @@
 # Phase 2 Backend Dependencies (installed only inside .venv/)
 # Phase 1 skills and lib/ remain pure Python standard library.
-cryptography>=44.0.0
+cryptography>=51.0.1
 Flask>=3.1.0
 requests>=2.32.0
 python-dotenv>=1.0.1
